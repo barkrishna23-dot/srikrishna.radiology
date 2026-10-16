@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShieldCheck, MapPin, FileText, Camera } from 'lucide-react';
+import { ShieldCheck, MapPin, FileText } from 'lucide-react';
 import { siteConfig } from '../data/content';
 import { CvModal } from './CvModal';
 
@@ -169,7 +169,7 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
             }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={handleDrop}
-            title="ছবি যুক্ত বা পরিবর্তন করতে ক্লিক করুন (বা KRISHNA PICK.jpeg ড্রপ করুন)"
+            title="ছবি যুক্ত করতে ক্লিক করুন"
             className="group relative w-24 sm:w-28 h-28 sm:h-32 rounded-lg overflow-hidden border-2 border-[#42D8D5]/60 hover:border-[#42D8D5] bg-[#00AEEF] shrink-0 shadow-md select-none cursor-pointer transition-all"
           >
             {currentImage ? (
@@ -314,23 +314,6 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
                 {/* Chin goatee stubble */}
                 <ellipse cx="80" cy="112" rx="6" ry="2.5" fill="#1C1819" opacity="0.6" />
               </svg>
-            )}
-
-            {/* Hover overlay hint to click or drop photo */}
-            <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center transition-opacity text-white text-[11px] font-medium p-1 text-center backdrop-blur-[1px]">
-              <Camera className="w-5 h-5 mb-1 text-[#42D8D5]" />
-              <span className="leading-tight text-white font-semibold">ছবি আপলোড</span>
-              <span className="text-[9px] text-[#42D8D5]">KRISHNA PICK</span>
-            </div>
-
-            {/* Subtle camera badge indicator */}
-            {!currentImage && (
-              <div
-                className="absolute bottom-1 right-1 bg-black/60 backdrop-blur-xs p-1 rounded-md border border-white/20 text-[#42D8D5] shadow-sm pointer-events-none"
-                title="ছবি সিলেক্ট করুন"
-              >
-                <Camera className="w-3 h-3" />
-              </div>
             )}
           </div>
         </div>

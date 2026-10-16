@@ -8,6 +8,14 @@ interface CvModalProps {
 }
 
 export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage }) => {
+  const effectivePortrait = portraitImage || (() => {
+    try {
+      return localStorage.getItem('srikrishna_portrait_photo');
+    } catch {
+      return null;
+    }
+  })();
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -103,9 +111,9 @@ export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage
               {/* Circular Photo */}
               <div className="flex justify-center pt-2">
                 <div className="w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden border-4 border-[#00B4D8] bg-[#00AEEF] shadow-lg relative shrink-0">
-                  {portraitImage ? (
+                  {effectivePortrait ? (
                     <img
-                      src={portraitImage}
+                      src={effectivePortrait}
                       alt="Srikrishna Bar"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-top"
