@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X, Lock, Shield, Phone, Mail, MessageSquare } from 'lucide-react';
+import { useOwnerProfile } from '../context/OwnerProfileContext';
 
 interface CvModalProps {
   isOpen: boolean;
@@ -8,13 +9,17 @@ interface CvModalProps {
 }
 
 export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage }) => {
-  const effectivePortrait = portraitImage || (() => {
-    try {
-      return localStorage.getItem('srikrishna_portrait_photo');
-    } catch {
-      return null;
-    }
-  })();
+  const { ownerInfo } = useOwnerProfile();
+  const effectivePortrait =
+    portraitImage ||
+    ownerInfo.portrait_url ||
+    (() => {
+      try {
+        return localStorage.getItem('srikrishna_portrait_photo');
+      } catch {
+        return null;
+      }
+    })();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

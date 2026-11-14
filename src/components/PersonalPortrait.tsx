@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ShieldCheck, MapPin, FileText } from 'lucide-react';
 import { siteConfig } from '../data/content';
 import { CvModal } from './CvModal';
+import { useOwnerProfile } from '../context/OwnerProfileContext';
 
 interface PersonalPortraitProps {
   className?: string;
@@ -13,15 +14,22 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
   imageSrc,
 }) => {
   const [isCvOpen, setIsCvOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { ownerInfo } = useOwnerProfile();
   const [currentImage, setCurrentImage] = useState<string | null>(() => {
     if (imageSrc) return imageSrc;
+    if (ownerInfo.portrait_url) return ownerInfo.portrait_url;
     try {
       return localStorage.getItem('srikrishna_portrait_photo');
     } catch {
       return null;
     }
   });
+
+  useEffect(() => {
+    if (ownerInfo.portrait_url && !imageSrc) {
+      setCurrentImage(ownerInfo.portrait_url);
+    }
+  }, [ownerInfo.portrait_url, imageSrc]);
 
   // Check for public image assets if none currently loaded
   useEffect(() => {
@@ -54,61 +62,12 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
     }
   }, [currentImage]);
 
-  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const result = e.target?.result as string;
-        if (result) {
-          setCurrentImage(result);
-          try {
-            localStorage.setItem('srikrishna_portrait_photo', result);
-          } catch {
-            // ignore
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const result = ev.target?.result as string;
-        if (result) {
-          setCurrentImage(result);
-          try {
-            localStorage.setItem('srikrishna_portrait_photo', result);
-          } catch {
-            // ignore
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
   return (
     <div
       id="personal-portrait-card"
       className={`golden-thin-card transition-all w-full max-w-[440px] mt-3.5 sm:mt-5 ${className}`}
     >
       <div className="relative w-full rounded-[14px] bg-[#12182F] p-3 sm:p-4 overflow-hidden shadow-xl border border-[#20284A]">
-        {/* Hidden File Input for Custom Portrait Photo */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          aria-label="Upload Portrait Photo"
-          className="hidden"
-          onChange={handleImageUpload}
-        />
-
         {/* ID Card Lanyard Punch Slot */}
         <div className="flex justify-center -mt-1 mb-2">
           <div className="w-12 h-1.5 rounded-full bg-[#080D1D] border border-[#26325C] shadow-inner" />
@@ -134,7 +93,7 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
                 Name of Professional
               </span>
               <h3 className="text-white font-bold text-base sm:text-lg leading-tight tracking-tight truncate">
-                {siteConfig.ownerName}
+                {ownerInfo.name || siteConfig.ownerName}
               </h3>
             </div>
 
@@ -156,21 +115,9 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
             </div>
           </div>
 
-          {/* Right side portrait frame: sized like standard passport photo on ID badge */}
+          {/* Right side portrait frame: sized like standard passport photo on ID badge (locked from click changes) */}
           <div
-            role="button"
-            tabIndex={0}
-            onClick={() => fileInputRef.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDrop}
-            title="ছবি যুক্ত করতে ক্লিক করুন"
-            className="group relative w-24 sm:w-28 h-28 sm:h-32 rounded-lg overflow-hidden border-2 border-[#42D8D5]/60 hover:border-[#42D8D5] bg-[#00AEEF] shrink-0 shadow-md select-none cursor-pointer transition-all"
+            className="relative w-24 sm:w-28 h-28 sm:h-32 rounded-lg overflow-hidden border-2 border-[#42D8D5]/60 bg-[#00AEEF] shrink-0 shadow-md select-none"
           >
             {currentImage ? (
               /* Real portrait photo */

@@ -3,6 +3,7 @@ import { AppView } from '../types';
 import { siteConfig } from '../data/content';
 import { SkLogo } from './SkLogo';
 import { useLanguage } from '../context/LanguageContext';
+import { useOwnerProfile } from '../context/OwnerProfileContext';
 import { Menu, X, ArrowUpRight, Globe } from 'lucide-react';
 
 interface HeaderProps {
@@ -13,6 +14,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { language, setLanguage, toggleLanguage, t } = useLanguage();
+  const { ownerInfo } = useOwnerProfile();
 
   // Close mobile menu on escape key
   useEffect(() => {
@@ -29,8 +31,12 @@ export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
     { view: 'home', label: t.nav.home, hash: '#home' },
     { view: 'about', label: t.nav.about, hash: '#about' },
     { view: 'radiology', label: t.nav.radiology, hash: '#radiology' },
-    { view: 'creative', label: t.nav.creative, hash: '#creative' },
-    { view: 'portfolio', label: t.nav.portfolio, hash: '#portfolio' },
+    ...(ownerInfo.show_creative
+      ? [{ view: 'creative' as AppView, label: t.nav.creative, hash: '#creative' }]
+      : []),
+    ...(ownerInfo.show_portfolio
+      ? [{ view: 'portfolio' as AppView, label: t.nav.portfolio, hash: '#portfolio' }]
+      : []),
   ];
 
   const handleNavClick = (view: AppView, e: React.MouseEvent) => {

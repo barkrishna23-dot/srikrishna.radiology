@@ -3,7 +3,8 @@ import { AppView } from '../types';
 import { siteConfig } from '../data/content';
 import { SkLogo } from './SkLogo';
 import { useLanguage } from '../context/LanguageContext';
-import { ArrowUp, Mail, Phone } from 'lucide-react';
+import { useOwnerProfile } from '../context/OwnerProfileContext';
+import { ArrowUp, Mail, Phone, Lock } from 'lucide-react';
 
 interface FooterProps {
   onNavigate: (view: AppView) => void;
@@ -11,6 +12,10 @@ interface FooterProps {
 
 export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
   const { t } = useLanguage();
+  const { ownerInfo } = useOwnerProfile();
+  const liveEmail = ownerInfo.email || siteConfig.email;
+  const livePhone = ownerInfo.phone || siteConfig.phoneDisplay;
+  const liveOwnerName = ownerInfo.name || siteConfig.ownerName;
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -20,8 +25,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
     { view: 'home', label: t.nav.home },
     { view: 'about', label: t.nav.about },
     { view: 'radiology', label: t.nav.radiology },
-    { view: 'creative', label: t.nav.creative },
-    { view: 'portfolio', label: t.nav.portfolio },
+    ...(ownerInfo.show_creative
+      ? [{ view: 'creative' as AppView, label: t.nav.creative }]
+      : []),
+    ...(ownerInfo.show_portfolio
+      ? [{ view: 'portfolio' as AppView, label: t.nav.portfolio }]
+      : []),
     { view: 'privacy', label: t.privacy.heading },
   ];
 
@@ -104,7 +113,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
 
               {/* Email */}
               <a
-                href={siteConfig.emailHref}
+                href={`mailto:${liveEmail}`}
                 className="group flex items-center py-1 px-1.5 bg-transparent hover:bg-white/[0.04] active:bg-white/[0.06] rounded-md transition-all"
                 aria-label="Direct Email"
               >
@@ -117,7 +126,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                       Email
                     </span>
                     <span className="text-[11px] font-mono-tech text-[#E2E8F5]/60 group-hover:text-[#E2E8F5]/90 truncate">
-                      {siteConfig.email}
+                      {liveEmail}
                     </span>
                   </div>
                 </div>
@@ -174,33 +183,46 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               {t.footer.addressTitle}
             </span>
             <address className="not-italic text-xs font-mono-tech text-[#E2E8F5]/80 space-y-1 leading-relaxed">
-              <div className="text-white font-semibold">{siteConfig.ownerName}</div>
+              <div className="text-white font-semibold">{liveOwnerName}</div>
               <div>Village & P.O.: {siteConfig.address.village}</div>
               <div>P.S.: {siteConfig.address.policeStation}</div>
               <div>District: {siteConfig.address.district}</div>
               <div>State: {siteConfig.address.state}, {siteConfig.address.country}</div>
               <div className="text-[#42D8D5]">PIN Code: {siteConfig.address.postalCode}</div>
               <div className="pt-2 text-[11px] text-[#E2E8F5]/60">
-                Phone: {siteConfig.phoneDisplay}
+                Phone: {livePhone}
               </div>
             </address>
           </div>
         </div>
 
-        {/* Bottom copyright & Back to top */}
+        {/* Bottom copyright, Admin Login & Back to top */}
         <div className="mt-12 pt-6 border-t border-[#20284A] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono-tech text-[#E2E8F5]/60">
           <p>
             {t.footer.copyright}
           </p>
 
-          <button
-            type="button"
-            onClick={scrollToTop}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#151D38] hover:bg-[#20284A] border border-[#20284A] hover:border-[#42D8D5]/40 text-white transition-all focus:outline-none focus:ring-2 focus:ring-[#42D8D5]"
-          >
-            <span>{t.footer.backToTop}</span>
-            <ArrowUp className="w-3.5 h-3.5 text-[#42D8D5]" />
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              id="footer-admin-login-btn"
+              onClick={() => onNavigate('admin')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#151D38] hover:bg-[#20284A] border border-[#20284A] hover:border-[#FF873B]/50 text-[#E2E8F5]/80 hover:text-white transition-all focus:outline-none focus:ring-2 focus:ring-[#42D8D5] cursor-pointer"
+              title="Admin Login (Owner Only)"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#FF873B]" />
+              <span>Admin Login</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={scrollToTop}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#151D38] hover:bg-[#20284A] border border-[#20284A] hover:border-[#42D8D5]/40 text-white transition-all focus:outline-none focus:ring-2 focus:ring-[#42D8D5] cursor-pointer"
+            >
+              <span>{t.footer.backToTop}</span>
+              <ArrowUp className="w-3.5 h-3.5 text-[#42D8D5]" />
+            </button>
+          </div>
         </div>
       </div>
     </footer>

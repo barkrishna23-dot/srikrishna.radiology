@@ -12,9 +12,14 @@ import {
   AlertTriangle,
   GraduationCap,
   Eye,
+  Calendar,
 } from 'lucide-react';
 
-export const RadiologyView: React.FC = () => {
+interface RadiologyViewProps {
+  onBookAppointment?: () => void;
+}
+
+export const RadiologyView: React.FC<RadiologyViewProps> = ({ onBookAppointment }) => {
   const { t, language } = useLanguage();
   const [selectedModalityId, setSelectedModalityId] = useState('mri');
 
@@ -43,6 +48,20 @@ export const RadiologyView: React.FC = () => {
         <p className="text-base sm:text-lg text-[#E2E8F5]/85 font-bengali max-w-3xl leading-relaxed">
           {t.radiology.subtitle}
         </p>
+        {onBookAppointment && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onBookAppointment}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#283E86] hover:bg-[#324db0] text-white text-sm font-semibold border border-[#42D8D5]/40 hover:border-[#42D8D5] shadow-md transition-all cursor-pointer"
+            >
+              <Calendar className="w-4 h-4 text-[#42D8D5]" />
+              <span className="font-bengali">
+                {language === 'bn' ? 'অ্যাপয়েন্টমেন্ট বুক করুন' : 'Book Scan Appointment'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Modalities Selection Bar */}
