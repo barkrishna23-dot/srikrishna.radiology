@@ -6,6 +6,7 @@ import {
   AppointmentStatusResult,
   PublicOwnerInfo,
 } from '../types';
+import { clampText } from './security';
 
 export const SUPABASE_PROJECT_ID = 'cjdlqdppopknnrhfvvtc';
 export const SUPABASE_URL =
@@ -51,49 +52,73 @@ export const isMissingSchemaError = (error: { code?: string; message?: string } 
   );
 };
 
+export const isNetworkError = (error: { message?: string } | string | null | undefined) => {
+  const msg = (typeof error === 'string' ? error : error?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network request failed') ||
+    msg.includes('err_name_not_resolved') ||
+    msg.includes('econnrefused') ||
+    msg.includes('enotfound')
+  );
+};
+
 export async function submitAppointment(payload: NewAppointmentPayload) {
   const bookingRef = generateBookingRef();
   const baseRow = {
-    patient_name: payload.patient_name.trim(),
-    phone: payload.phone.trim(),
-    email: payload.email?.trim() || null,
-    service_type: payload.service_type.trim(),
-    preferred_date: payload.preferred_date?.trim() || null,
-    preferred_time: payload.preferred_time?.trim() || null,
-    notes: payload.notes?.trim()
-      ? `[Ref: ${bookingRef}]\n${payload.notes.trim()}`
-      : `[Ref: ${bookingRef}]`,
+    patient_name: clampText(payload.patient_name, 120),
+    phone: clampText(payload.phone, 40),
+    email: payload.email ? clampText(payload.email, 160) || null : null,
+    service_type: clampText(payload.service_type, 120),
+    preferred_date: payload.preferred_date ? clampText(payload.preferred_date, 40) || null : null,
+    preferred_time: payload.preferred_time ? clampText(payload.preferred_time, 60) || null : null,
+    notes: clampText(
+      payload.notes?.trim()
+        ? `[Ref: ${bookingRef}]\n${payload.notes.trim()}`
+        : `[Ref: ${bookingRef}]`,
+      2000
+    ),
     status: 'pending',
   };
 
-  // Try inserting with booking_ref column first
-  const { error } = await supabase
-    .from('appointments')
-    .insert([{ ...baseRow, booking_ref: bookingRef }]);
+  try {
+    // Try inserting with booking_ref column first
+    const { error } = await supabase
+      .from('appointments')
+      .insert([{ ...baseRow, booking_ref: bookingRef }]);
 
-  if (error) {
-    // Graceful fallback if user hasn't run the booking_ref column upgrade SQL yet
-    const msg = (error.message || '').toLowerCase();
-    if (error.code === 'PGRST204' || error.code === '42703' || msg.includes('booking_ref')) {
-      const retry = await supabase.from('appointments').insert([baseRow]);
-      if (!retry.error) {
-        return { success: true, needsSchema: false, bookingRef };
+    if (error) {
+      // Graceful fallback if user hasn't run the booking_ref column upgrade SQL yet
+      const msg = (error.message || '').toLowerCase();
+      if (error.code === 'PGRST204' || error.code === '42703' || msg.includes('booking_ref')) {
+        const retry = await supabase.from('appointments').insert([baseRow]);
+        if (!retry.error) {
+          return { success: true, needsSchema: false, networkError: false, bookingRef };
+        }
+        return {
+          success: false,
+          needsSchema: isMissingSchemaError(retry.error),
+          networkError: isNetworkError(retry.error),
+          error: retry.error.message,
+        };
       }
+
       return {
         success: false,
-        needsSchema: isMissingSchemaError(retry.error),
-        error: retry.error.message,
+        needsSchema: isMissingSchemaError(error),
+        networkError: isNetworkError(error),
+        error: error.message,
       };
     }
 
-    return {
-      success: false,
-      needsSchema: isMissingSchemaError(error),
-      error: error.message,
-    };
+    return { success: true, needsSchema: false, networkError: false, bookingRef };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, needsSchema: false, networkError: true, error: msg };
   }
-
-  return { success: true, needsSchema: false, bookingRef };
 }
 
 export async function getPublicOwnerInfo(): Promise<
@@ -134,52 +159,78 @@ export async function checkAppointmentStatus(
 ): Promise<{
   success: boolean;
   needsUpgrade?: boolean;
+  networkError?: boolean;
   results: AppointmentStatusResult[];
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('check_appointment_status', {
-    p_phone: phone,
-    p_booking_ref: bookingRef || null,
-  });
+  try {
+    const { data, error } = await supabase.rpc('check_appointment_status', {
+      p_phone: clampText(phone, 40),
+      p_booking_ref: bookingRef ? clampText(bookingRef, 24) || null : null,
+    });
 
-  if (error) {
+    if (error) {
+      return {
+        success: false,
+        needsUpgrade: isMissingSchemaError(error),
+        networkError: isNetworkError(error),
+        results: [],
+        error: error.message,
+      };
+    }
+
+    const res = data as {
+      success?: boolean;
+      results?: AppointmentStatusResult[];
+      error?: string;
+    };
+    return {
+      success: Boolean(res?.success),
+      results: res?.results || [],
+      error: res?.error,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
     return {
       success: false,
-      needsUpgrade: isMissingSchemaError(error),
+      needsUpgrade: false,
+      networkError: true,
       results: [],
-      error: error.message,
+      error: msg,
     };
   }
-
-  const res = data as {
-    success?: boolean;
-    results?: AppointmentStatusResult[];
-    error?: string;
-  };
-  return {
-    success: Boolean(res?.success),
-    results: res?.results || [],
-    error: res?.error,
-  };
 }
 
 export async function getAdminStatus(): Promise<{
   exists: boolean;
   needsSchema: boolean;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('get_admin_status');
-  if (error) {
+  try {
+    const { data, error } = await supabase.rpc('get_admin_status');
+    if (error) {
+      return {
+        exists: false,
+        needsSchema: isMissingSchemaError(error),
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+    return {
+      exists: Boolean((data as { exists?: boolean } | null)?.exists),
+      needsSchema: false,
+      networkError: false,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
     return {
       exists: false,
-      needsSchema: isMissingSchemaError(error),
-      error: error.message,
+      needsSchema: false,
+      networkError: true,
+      error: msg,
     };
   }
-  return {
-    exists: Boolean((data as { exists?: boolean } | null)?.exists),
-    needsSchema: false,
-  };
 }
 
 export async function registerFirstAdmin(params: {
@@ -192,32 +243,46 @@ export async function registerFirstAdmin(params: {
   success: boolean;
   token?: string;
   profile?: AdminProfile;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('register_first_admin', {
-    p_name: params.name,
-    p_phone: params.phone,
-    p_email: params.email,
-    p_user_id: params.user_id,
-    p_password: params.password,
-  });
+  try {
+    const { data, error } = await supabase.rpc('register_first_admin', {
+      p_name: params.name,
+      p_phone: params.phone,
+      p_email: params.email,
+      p_user_id: params.user_id,
+      p_password: params.password,
+    });
 
-  if (error) {
-    return { success: false, error: error.message };
+    if (error) {
+      return {
+        success: false,
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as {
+      success?: boolean;
+      token?: string;
+      profile?: AdminProfile;
+      error?: string;
+    };
+    return {
+      success: Boolean(res?.success),
+      token: res?.token,
+      profile: res?.profile,
+      error: res?.error,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return {
+      success: false,
+      networkError: true,
+      error: msg,
+    };
   }
-
-  const res = data as {
-    success?: boolean;
-    token?: string;
-    profile?: AdminProfile;
-    error?: string;
-  };
-  return {
-    success: Boolean(res?.success),
-    token: res?.token,
-    profile: res?.profile,
-    error: res?.error,
-  };
 }
 
 export async function loginAdmin(
@@ -227,50 +292,98 @@ export async function loginAdmin(
   success: boolean;
   token?: string;
   profile?: AdminProfile;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('verify_admin_login', {
-    p_user_id: user_id,
-    p_password: password,
-  });
+  try {
+    const { data, error } = await supabase.rpc('verify_admin_login', {
+      p_user_id: user_id,
+      p_password: password,
+    });
 
-  if (error) {
-    return { success: false, error: error.message };
+    if (error) {
+      return {
+        success: false,
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as {
+      success?: boolean;
+      token?: string;
+      profile?: AdminProfile;
+      error?: string;
+    };
+    return {
+      success: Boolean(res?.success),
+      token: res?.token,
+      profile: res?.profile,
+      error: res?.error,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return {
+      success: false,
+      networkError: true,
+      error: msg,
+    };
   }
+}
 
-  const res = data as {
-    success?: boolean;
-    token?: string;
-    profile?: AdminProfile;
-    error?: string;
-  };
-  return {
-    success: Boolean(res?.success),
-    token: res?.token,
-    profile: res?.profile,
-    error: res?.error,
-  };
+export async function checkOwnerInfoSchemaReady(): Promise<{
+  ready: boolean;
+  needsUpgrade: boolean;
+}> {
+  try {
+    const { data, error } = await supabase.rpc('get_public_owner_info');
+    if (error) {
+      return {
+        ready: false,
+        needsUpgrade: isMissingSchemaError(error),
+      };
+    }
+    const res = data as { show_creative?: unknown; show_portfolio?: unknown } | null;
+    if (res && typeof res.show_creative !== 'boolean' && (res as { found?: boolean }).found) {
+      return { ready: false, needsUpgrade: true };
+    }
+    return { ready: true, needsUpgrade: false };
+  } catch {
+    return { ready: false, needsUpgrade: false };
+  }
 }
 
 export async function verifyAdminSession(token: string): Promise<{
   valid: boolean;
+  networkError?: boolean;
   profile?: AdminProfile;
 }> {
   if (!token) return { valid: false };
-  const { data, error } = await supabase.rpc('verify_admin_session', {
-    p_token: token,
-  });
-  if (error || !data) return { valid: false };
-  const res = data as { valid?: boolean; profile?: AdminProfile };
-  return {
-    valid: Boolean(res.valid),
-    profile: res.profile,
-  };
+  try {
+    const { data, error } = await supabase.rpc('verify_admin_session', {
+      p_token: token,
+    });
+    if (error) {
+      return { valid: false, networkError: isNetworkError(error) };
+    }
+    if (!data) return { valid: false };
+    const res = data as { valid?: boolean; profile?: AdminProfile };
+    return {
+      valid: Boolean(res.valid),
+      profile: res.profile,
+    };
+  } catch {
+    return { valid: false, networkError: true };
+  }
 }
 
 export async function logoutAdmin(token: string) {
   if (!token) return;
-  await supabase.rpc('admin_logout', { p_token: token });
+  try {
+    await supabase.rpc('admin_logout', { p_token: token });
+  } catch {
+    // ignore network errors during logout
+  }
 }
 
 export async function updateAdminProfile(
@@ -285,31 +398,41 @@ export async function updateAdminProfile(
 ): Promise<{
   success: boolean;
   profile?: AdminProfile;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('admin_update_profile', {
-    p_token: token,
-    p_name: params.name,
-    p_phone: params.phone,
-    p_email: params.email,
-    p_new_user_id: params.new_user_id,
-    p_new_password: params.new_password || null,
-  });
+  try {
+    const { data, error } = await supabase.rpc('admin_update_profile', {
+      p_token: token,
+      p_name: params.name,
+      p_phone: params.phone,
+      p_email: params.email,
+      p_new_user_id: params.new_user_id,
+      p_new_password: params.new_password || null,
+    });
 
-  if (error) {
-    return { success: false, error: error.message };
+    if (error) {
+      return {
+        success: false,
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as {
+      success?: boolean;
+      profile?: AdminProfile;
+      error?: string;
+    };
+    return {
+      success: Boolean(res?.success),
+      profile: res?.profile,
+      error: res?.error,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, networkError: true, error: msg };
   }
-
-  const res = data as {
-    success?: boolean;
-    profile?: AdminProfile;
-    error?: string;
-  };
-  return {
-    success: Boolean(res?.success),
-    profile: res?.profile,
-    error: res?.error,
-  };
 }
 
 export async function updateAdminPortrait(
@@ -318,26 +441,33 @@ export async function updateAdminPortrait(
 ): Promise<{
   success: boolean;
   needsUpgrade?: boolean;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('admin_update_portrait', {
-    p_token: token,
-    p_portrait_url: portraitUrl,
-  });
+  try {
+    const { data, error } = await supabase.rpc('admin_update_portrait', {
+      p_token: token,
+      p_portrait_url: portraitUrl,
+    });
 
-  if (error) {
+    if (error) {
+      return {
+        success: false,
+        needsUpgrade: isMissingSchemaError(error),
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as { success?: boolean; error?: string };
     return {
-      success: false,
-      needsUpgrade: isMissingSchemaError(error),
-      error: error.message,
+      success: Boolean(res?.success),
+      error: res?.error,
     };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, networkError: true, error: msg };
   }
-
-  const res = data as { success?: boolean; error?: string };
-  return {
-    success: Boolean(res?.success),
-    error: res?.error,
-  };
 }
 
 export async function updateAdminVisibility(
@@ -347,83 +477,123 @@ export async function updateAdminVisibility(
 ): Promise<{
   success: boolean;
   needsUpgrade?: boolean;
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('admin_update_visibility', {
-    p_token: token,
-    p_show_creative: showCreative,
-    p_show_portfolio: showPortfolio,
-  });
+  try {
+    const { data, error } = await supabase.rpc('admin_update_visibility', {
+      p_token: token,
+      p_show_creative: showCreative,
+      p_show_portfolio: showPortfolio,
+    });
 
-  if (error) {
+    if (error) {
+      return {
+        success: false,
+        needsUpgrade: isMissingSchemaError(error),
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as { success?: boolean; error?: string };
     return {
-      success: false,
-      needsUpgrade: isMissingSchemaError(error),
-      error: error.message,
+      success: Boolean(res?.success),
+      error: res?.error,
     };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, networkError: true, error: msg };
   }
-
-  const res = data as { success?: boolean; error?: string };
-  return {
-    success: Boolean(res?.success),
-    error: res?.error,
-  };
 }
 
 export async function fetchAdminAppointments(token: string): Promise<{
   success: boolean;
   appointments: AppointmentRecord[];
+  networkError?: boolean;
   error?: string;
 }> {
-  const { data, error } = await supabase.rpc('admin_get_appointments', {
-    p_token: token,
-  });
+  try {
+    const { data, error } = await supabase.rpc('admin_get_appointments', {
+      p_token: token,
+    });
 
-  if (error) {
-    return { success: false, appointments: [], error: error.message };
+    if (error) {
+      return {
+        success: false,
+        appointments: [],
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+
+    const res = data as {
+      success?: boolean;
+      appointments?: AppointmentRecord[];
+      error?: string;
+    };
+
+    return {
+      success: Boolean(res?.success),
+      appointments: res?.appointments || [],
+      error: res?.error,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, appointments: [], networkError: true, error: msg };
   }
-
-  const res = data as {
-    success?: boolean;
-    appointments?: AppointmentRecord[];
-    error?: string;
-  };
-
-  return {
-    success: Boolean(res?.success),
-    appointments: res?.appointments || [],
-    error: res?.error,
-  };
 }
 
 export async function updateAppointmentStatus(
   token: string,
   id: string,
   status: AppointmentStatus
-): Promise<{ success: boolean; error?: string }> {
-  const { data, error } = await supabase.rpc('admin_update_appointment_status', {
-    p_token: token,
-    p_id: id,
-    p_status: status,
-  });
+): Promise<{ success: boolean; networkError?: boolean; error?: string }> {
+  try {
+    const { data, error } = await supabase.rpc('admin_update_appointment_status', {
+      p_token: token,
+      p_id: id,
+      p_status: status,
+    });
 
-  if (error) return { success: false, error: error.message };
-  const res = data as { success?: boolean; error?: string };
-  return { success: Boolean(res?.success), error: res?.error };
+    if (error) {
+      return {
+        success: false,
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+    const res = data as { success?: boolean; error?: string };
+    return { success: Boolean(res?.success), error: res?.error };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, networkError: true, error: msg };
+  }
 }
 
 export async function deleteAppointment(
   token: string,
   id: string
-): Promise<{ success: boolean; error?: string }> {
-  const { data, error } = await supabase.rpc('admin_delete_appointment', {
-    p_token: token,
-    p_id: id,
-  });
+): Promise<{ success: boolean; networkError?: boolean; error?: string }> {
+  try {
+    const { data, error } = await supabase.rpc('admin_delete_appointment', {
+      p_token: token,
+      p_id: id,
+    });
 
-  if (error) return { success: false, error: error.message };
-  const res = data as { success?: boolean; error?: string };
-  return { success: Boolean(res?.success), error: res?.error };
+    if (error) {
+      return {
+        success: false,
+        networkError: isNetworkError(error),
+        error: error.message,
+      };
+    }
+    const res = data as { success?: boolean; error?: string };
+    return { success: Boolean(res?.success), error: res?.error };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to fetch';
+    return { success: false, networkError: true, error: msg };
+  }
 }
 
 export const SUPABASE_SETUP_SQL = `CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -449,7 +619,17 @@ CREATE POLICY "Allow public insert appointments"
   ON public.appointments
   FOR INSERT
   TO anon, authenticated
-  WITH CHECK (true);
+  WITH CHECK (
+    status = 'pending'
+    AND length(trim(patient_name)) BETWEEN 1 AND 120
+    AND length(trim(phone)) BETWEEN 7 AND 40
+    AND (email IS NULL OR length(email) <= 160)
+    AND length(trim(service_type)) BETWEEN 1 AND 120
+    AND (preferred_date IS NULL OR length(preferred_date) <= 40)
+    AND (preferred_time IS NULL OR length(preferred_time) <= 60)
+    AND (notes IS NULL OR length(notes) <= 2000)
+    AND (booking_ref IS NULL OR length(booking_ref) <= 24)
+  );
 
 CREATE TABLE IF NOT EXISTS public.admin_account (
   id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -470,10 +650,39 @@ ALTER TABLE public.admin_account ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS public.admin_sessions (
   token text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NOT NULL DEFAULT (now() + interval '7 days')
+  expires_at timestamptz NOT NULL DEFAULT (now() + interval '24 hours')
 );
-
 ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.admin_login_attempts (
+  id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  failed_count integer NOT NULL DEFAULT 0,
+  locked_until timestamptz,
+  last_attempt_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.admin_login_attempts ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.hash_session_token(p_token text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public, extensions
+AS $$
+  SELECT encode(digest(coalesce(p_token, ''), 'sha256'), 'hex');
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_valid_admin_session(p_token text)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+  SELECT EXISTS(
+    SELECT 1 FROM public.admin_sessions
+    WHERE token = public.hash_session_token(p_token)
+      AND expires_at > now()
+  );
+$$;
 
 CREATE OR REPLACE FUNCTION public.get_admin_status()
 RETURNS jsonb
@@ -537,24 +746,25 @@ BEGIN
   IF length(trim(coalesce(p_name, ''))) = 0
      OR length(trim(coalesce(p_phone, ''))) = 0
      OR length(trim(coalesce(p_email, ''))) = 0
-     OR length(trim(coalesce(p_user_id, ''))) = 0
-     OR length(coalesce(p_password, '')) < 6 THEN
-    RETURN jsonb_build_object('success', false, 'error', 'All fields are required and password must be at least 6 characters.');
+     OR length(trim(coalesce(p_user_id, ''))) < 3
+     OR length(coalesce(p_password, '')) < 8 THEN
+    RETURN jsonb_build_object('success', false, 'error', 'All fields are required (User ID min 3 chars, Password min 8 chars).');
   END IF;
 
   INSERT INTO public.admin_account (id, name, phone, email, user_id, password_hash)
   VALUES (
     1,
-    trim(p_name),
-    trim(p_phone),
-    trim(p_email),
-    trim(p_user_id),
+    left(trim(p_name), 120),
+    left(trim(p_phone), 40),
+    left(trim(p_email), 160),
+    left(trim(p_user_id), 64),
     crypt(p_password, gen_salt('bf'))
   )
   RETURNING * INTO v_admin;
 
   v_token := encode(gen_random_bytes(32), 'hex');
-  INSERT INTO public.admin_sessions (token) VALUES (v_token);
+  INSERT INTO public.admin_sessions (token, expires_at)
+  VALUES (public.hash_session_token(v_token), now() + interval '24 hours');
 
   RETURN jsonb_build_object(
     'success', true,
@@ -583,22 +793,57 @@ SET search_path = public, extensions
 AS $$
 DECLARE
   v_admin public.admin_account%ROWTYPE;
+  v_attempt public.admin_login_attempts%ROWTYPE;
   v_token text;
+  v_mins integer;
 BEGIN
   SELECT * INTO v_admin FROM public.admin_account WHERE id = 1;
-
   IF NOT FOUND THEN
     RETURN jsonb_build_object('success', false, 'error', 'Admin account not registered yet.');
   END IF;
 
+  INSERT INTO public.admin_login_attempts (id, failed_count)
+  VALUES (1, 0)
+  ON CONFLICT (id) DO NOTHING;
+
+  SELECT * INTO v_attempt FROM public.admin_login_attempts WHERE id = 1 FOR UPDATE;
+
+  IF v_attempt.locked_until IS NOT NULL AND v_attempt.locked_until > now() THEN
+    v_mins := GREATEST(1, ceil(extract(epoch FROM (v_attempt.locked_until - now())) / 60)::integer);
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Too many failed login attempts. Try again in ' || v_mins || ' minute(s).'
+    );
+  END IF;
+
   IF trim(v_admin.user_id) <> trim(coalesce(p_user_id, ''))
      OR v_admin.password_hash <> crypt(coalesce(p_password, ''), v_admin.password_hash) THEN
+    IF v_attempt.last_attempt_at < now() - interval '15 minutes' THEN
+      UPDATE public.admin_login_attempts
+      SET failed_count = 1, locked_until = NULL, last_attempt_at = now()
+      WHERE id = 1;
+    ELSE
+      UPDATE public.admin_login_attempts
+      SET
+        failed_count = v_attempt.failed_count + 1,
+        locked_until = CASE
+          WHEN v_attempt.failed_count + 1 >= 5 THEN now() + interval '15 minutes'
+          ELSE NULL
+        END,
+        last_attempt_at = now()
+      WHERE id = 1;
+    END IF;
     RETURN jsonb_build_object('success', false, 'error', 'Invalid User ID or Password.');
   END IF;
 
+  UPDATE public.admin_login_attempts
+  SET failed_count = 0, locked_until = NULL, last_attempt_at = now()
+  WHERE id = 1;
+
   DELETE FROM public.admin_sessions WHERE expires_at < now();
   v_token := encode(gen_random_bytes(32), 'hex');
-  INSERT INTO public.admin_sessions (token) VALUES (v_token);
+  INSERT INTO public.admin_sessions (token, expires_at)
+  VALUES (public.hash_session_token(v_token), now() + interval '24 hours');
 
   RETURN jsonb_build_object(
     'success', true,
@@ -625,10 +870,7 @@ AS $$
 DECLARE
   v_admin public.admin_account%ROWTYPE;
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('valid', false);
   END IF;
 
@@ -659,7 +901,8 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-  DELETE FROM public.admin_sessions WHERE token = p_token;
+  DELETE FROM public.admin_sessions
+  WHERE token = public.hash_session_token(p_token);
   RETURN jsonb_build_object('success', true);
 END;
 $$;
@@ -680,30 +923,27 @@ AS $$
 DECLARE
   v_admin public.admin_account%ROWTYPE;
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized session. Please login again.');
   END IF;
 
   IF length(trim(coalesce(p_name, ''))) = 0
      OR length(trim(coalesce(p_phone, ''))) = 0
      OR length(trim(coalesce(p_email, ''))) = 0
-     OR length(trim(coalesce(p_new_user_id, ''))) = 0 THEN
-    RETURN jsonb_build_object('success', false, 'error', 'Name, Ph Number, Email ID, and User ID are required.');
+     OR length(trim(coalesce(p_new_user_id, ''))) < 3 THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Name, Ph Number, Email ID, and User ID (min 3 chars) are required.');
   END IF;
 
-  IF p_new_password IS NOT NULL AND length(p_new_password) > 0 AND length(p_new_password) < 6 THEN
-    RETURN jsonb_build_object('success', false, 'error', 'New Password must be at least 6 characters.');
+  IF p_new_password IS NOT NULL AND length(p_new_password) > 0 AND length(p_new_password) < 8 THEN
+    RETURN jsonb_build_object('success', false, 'error', 'New Password must be at least 8 characters.');
   END IF;
 
   UPDATE public.admin_account
   SET
-    name = trim(p_name),
-    phone = trim(p_phone),
-    email = trim(p_email),
-    user_id = trim(p_new_user_id),
+    name = left(trim(p_name), 120),
+    phone = left(trim(p_phone), 40),
+    email = left(trim(p_email), 160),
+    user_id = left(trim(p_new_user_id), 64),
     password_hash = CASE
       WHEN p_new_password IS NOT NULL AND length(p_new_password) > 0
       THEN crypt(p_new_password, gen_salt('bf'))
@@ -712,6 +952,11 @@ BEGIN
     updated_at = now()
   WHERE id = 1
   RETURNING * INTO v_admin;
+
+  IF p_new_password IS NOT NULL AND length(p_new_password) > 0 THEN
+    DELETE FROM public.admin_sessions
+    WHERE token <> public.hash_session_token(p_token);
+  END IF;
 
   RETURN jsonb_build_object(
     'success', true,
@@ -738,16 +983,25 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized session. Please login again.');
+  END IF;
+
+  IF p_portrait_url IS NOT NULL AND length(trim(p_portrait_url)) > 0 THEN
+    IF length(p_portrait_url) > 450000 THEN
+      RETURN jsonb_build_object('success', false, 'error', 'Portrait image is too large.');
+    END IF;
+    IF NOT (
+      p_portrait_url ~* '^https://'
+      OR p_portrait_url ~* '^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'
+    ) THEN
+      RETURN jsonb_build_object('success', false, 'error', 'Invalid image URL format.');
+    END IF;
   END IF;
 
   UPDATE public.admin_account
   SET
-    portrait_url = p_portrait_url,
+    portrait_url = NULLIF(trim(p_portrait_url), ''),
     updated_at = now()
   WHERE id = 1;
 
@@ -766,10 +1020,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized session. Please login again.');
   END IF;
 
@@ -799,10 +1050,10 @@ DECLARE
   v_rows jsonb;
 BEGIN
   v_clean_phone := regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
-  v_clean_ref := upper(trim(coalesce(p_booking_ref, '')));
+  v_clean_ref := upper(left(trim(coalesce(p_booking_ref, '')), 24));
 
-  IF length(v_clean_phone) < 7 AND length(v_clean_ref) < 4 THEN
-    RETURN jsonb_build_object('success', false, 'error', 'Please enter a valid phone number or booking reference.');
+  IF length(v_clean_phone) < 7 THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Please enter a valid phone number.');
   END IF;
 
   SELECT COALESCE(
@@ -822,15 +1073,12 @@ BEGIN
   )
   INTO v_rows
   FROM public.appointments a
-  WHERE (
-    length(v_clean_phone) >= 7
-    AND right(regexp_replace(a.phone, '[^0-9]', '', 'g'), 10) = right(v_clean_phone, 10)
-  )
-  AND (
-    length(v_clean_ref) = 0
-    OR upper(coalesce(a.booking_ref, '')) = v_clean_ref
-    OR coalesce(a.notes, '') ILIKE ('%' || v_clean_ref || '%')
-  );
+  WHERE right(regexp_replace(a.phone, '[^0-9]', '', 'g'), 10) = right(v_clean_phone, 10)
+    AND (
+      length(v_clean_ref) = 0
+      OR upper(coalesce(a.booking_ref, '')) = v_clean_ref
+      OR coalesce(a.notes, '') ILIKE ('%' || v_clean_ref || '%')
+    );
 
   RETURN jsonb_build_object('success', true, 'results', v_rows);
 END;
@@ -845,10 +1093,7 @@ AS $$
 DECLARE
   v_rows jsonb;
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
   END IF;
 
@@ -871,11 +1116,12 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
+  END IF;
+
+  IF p_status NOT IN ('pending', 'confirmed', 'completed', 'cancelled') THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Invalid status value.');
   END IF;
 
   UPDATE public.appointments
@@ -896,10 +1142,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-  IF NOT EXISTS(
-    SELECT 1 FROM public.admin_sessions
-    WHERE token = p_token AND expires_at > now()
-  ) THEN
+  IF NOT public.is_valid_admin_session(p_token) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Unauthorized');
   END IF;
 
@@ -907,6 +1150,23 @@ BEGIN
   RETURN jsonb_build_object('success', true);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.hash_session_token(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.is_valid_admin_session(text) FROM PUBLIC, anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.get_admin_status() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_public_owner_info() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.register_first_admin(text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.verify_admin_login(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.verify_admin_session(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_logout(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_update_profile(text, text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_update_portrait(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_update_visibility(text, boolean, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.check_appointment_status(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_get_appointments(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_update_appointment_status(text, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.admin_delete_appointment(text, uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.get_admin_status() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_public_owner_info() TO anon, authenticated;
@@ -920,4 +1180,6 @@ GRANT EXECUTE ON FUNCTION public.admin_update_visibility(text, boolean, boolean)
 GRANT EXECUTE ON FUNCTION public.check_appointment_status(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_get_appointments(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_update_appointment_status(text, uuid, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_delete_appointment(text, uuid) TO anon, authenticated;`;
+GRANT EXECUTE ON FUNCTION public.admin_delete_appointment(text, uuid) TO anon, authenticated;
+
+NOTIFY pgrst, 'reload schema';`;

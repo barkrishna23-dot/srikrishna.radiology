@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { AppView } from '../types';
 import { siteConfig } from '../data/content';
 import { SkLogo } from './SkLogo';
+import { CvModal } from './CvModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useOwnerProfile } from '../context/OwnerProfileContext';
-import { Menu, X, ArrowUpRight, Globe } from 'lucide-react';
+import { Menu, X, ArrowUpRight, Globe, FileText } from 'lucide-react';
 
 interface HeaderProps {
   activeView: AppView;
@@ -13,6 +14,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isCvOpen, setIsCvOpen] = useState(false);
   const { language, setLanguage, toggleLanguage, t } = useLanguage();
   const { ownerInfo } = useOwnerProfile();
 
@@ -46,6 +48,7 @@ export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
   };
 
   return (
+    <>
     <header
       id="main-header"
       className="sticky top-0 z-50 w-full h-16 md:h-[76px] bg-[#0B1026]/90 backdrop-blur-md border-b border-[#20284A]/70 transition-colors"
@@ -125,6 +128,19 @@ export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
             </span>
           </button>
 
+          {/* Compact CV Button beside বাংলা */}
+          <button
+            type="button"
+            id="header-cv-btn"
+            onClick={() => setIsCvOpen(true)}
+            title="সিভি দেখতে ক্লিক করুন (Protected View)"
+            aria-label="সিভি দেখুন"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold font-bengali bg-[#42D8D5]/15 hover:bg-[#42D8D5]/25 text-[#42D8D5] hover:text-white border border-[#42D8D5]/40 hover:border-[#42D8D5] transition-all shadow-xs cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#42D8D5]"
+          >
+            <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>সিভি</span>
+          </button>
+
           {/* Contact CTA Button */}
           <a
             href="#contact"
@@ -153,6 +169,19 @@ export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
             <span className={language === 'en' ? 'text-[#42D8D5] font-mono-tech font-bold' : 'text-[#E2E8F5]/60 font-mono-tech'}>
               EN
             </span>
+          </button>
+
+          {/* Compact Mobile CV Button beside বাং */}
+          <button
+            type="button"
+            id="header-cv-mobile-btn"
+            onClick={() => setIsCvOpen(true)}
+            title="সিভি দেখতে ক্লিক করুন"
+            aria-label="সিভি দেখুন"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold font-bengali bg-[#42D8D5]/15 hover:bg-[#42D8D5]/25 text-[#42D8D5] hover:text-white border border-[#42D8D5]/40 transition-all cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#42D8D5]"
+          >
+            <FileText className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            <span>সিভি</span>
           </button>
 
           <a
@@ -277,5 +306,7 @@ export const Header: React.FC<HeaderProps> = ({ activeView, onNavigate }) => {
         </div>
       )}
     </header>
+    <CvModal isOpen={isCvOpen} onClose={() => setIsCvOpen(false)} />
+    </>
   );
 };

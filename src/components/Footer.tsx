@@ -4,6 +4,7 @@ import { siteConfig } from '../data/content';
 import { SkLogo } from './SkLogo';
 import { useLanguage } from '../context/LanguageContext';
 import { useOwnerProfile } from '../context/OwnerProfileContext';
+import { safeMailtoHref } from '../lib/security';
 import { ArrowUp, Mail, Phone, Lock } from 'lucide-react';
 
 interface FooterProps {
@@ -113,7 +114,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
 
               {/* Email */}
               <a
-                href={`mailto:${liveEmail}`}
+                href={safeMailtoHref(liveEmail)}
                 className="group flex items-center py-1 px-1.5 bg-transparent hover:bg-white/[0.04] active:bg-white/[0.06] rounded-md transition-all"
                 aria-label="Direct Email"
               >

@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { siteConfig } from '../../data/content';
 import { useLanguage } from '../../context/LanguageContext';
 import { useOwnerProfile } from '../../context/OwnerProfileContext';
-import { checkAppointmentStatus, submitAppointment } from '../../lib/supabase';
+import { checkAppointmentStatus, isNetworkError, submitAppointment } from '../../lib/supabase';
+import { safeMailtoHref, safeTelHref } from '../../lib/security';
 import { AppointmentStatusResult } from '../../types';
 import {
   Mail,
@@ -31,9 +32,9 @@ export const ContactView: React.FC = () => {
   const isBn = language === 'bn';
 
   const livePhoneDisplay = ownerInfo.phone || siteConfig.phoneDisplay;
-  const livePhoneHref = `tel:${livePhoneDisplay.replace(/\s+/g, '')}`;
+  const livePhoneHref = safeTelHref(livePhoneDisplay);
   const liveEmail = ownerInfo.email || siteConfig.email;
-  const liveEmailHref = `mailto:${liveEmail}`;
+  const liveEmailHref = safeMailtoHref(liveEmail);
   const liveOwnerName = ownerInfo.name || siteConfig.ownerName;
 
   const [activeTab, setActiveTab] = useState<ContactTab>('appointment');
@@ -56,6 +57,8 @@ export const ContactView: React.FC = () => {
   const [bookingErrors, setBookingErrors] = useState<{ [key: string]: string }>({});
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingSubmitError, setBookingSubmitError] = useState('');
+  const [honeypot, setHoneypot] = useState('');
+  const [lastSubmitAt, setLastSubmitAt] = useState(0);
   const [copiedRef, setCopiedRef] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState<{
     bookingRef: string;
@@ -156,6 +159,15 @@ export const ContactView: React.FC = () => {
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBookingSubmitError('');
+    if (honeypot.trim()) return;
+    if (Date.now() - lastSubmitAt < 5000) {
+      setBookingSubmitError(
+        isBn
+          ? 'অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করে আবার চেষ্টা করুন।'
+          : 'Please wait a few seconds before submitting again.'
+      );
+      return;
+    }
     if (!validateBooking()) return;
 
     // Compose safety screening notes if applicable
@@ -198,6 +210,12 @@ export const ContactView: React.FC = () => {
             ? 'ডাটাবেস টেবিল এখনো সেটআপ করা হয়নি। অ্যাডমিন প্যানেলে লগইন করে ১-ক্লিক SQL সেটআপ সম্পন্ন করুন।'
             : 'Database tables are not initialized yet. Please open the Admin Portal in the footer to complete the 1-step SQL setup.'
         );
+      } else if (res.networkError || isNetworkError(res.error)) {
+        setBookingSubmitError(
+          isBn
+            ? 'সার্ভারের সাথে সংযোগ হচ্ছে না। ইন্টারনেট চেক করে আবার চেষ্টা করুন।'
+            : 'Unable to reach the server. Please check your connection and try again.'
+        );
       } else {
         setBookingSubmitError(
           res.error ||
@@ -208,6 +226,8 @@ export const ContactView: React.FC = () => {
       }
       return;
     }
+
+    setLastSubmitAt(Date.now());
 
     setBookingSuccess({
       bookingRef: res.bookingRef || 'SK-CONFIRMED',
@@ -264,6 +284,15 @@ export const ContactView: React.FC = () => {
   const handleMessageSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsgSubmitError('');
+    if (honeypot.trim()) return;
+    if (Date.now() - lastSubmitAt < 5000) {
+      setMsgSubmitError(
+        isBn
+          ? 'অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করে আবার চেষ্টা করুন।'
+          : 'Please wait a few seconds before submitting again.'
+      );
+      return;
+    }
     if (!validateMessage()) return;
 
     setMsgSubmitting(true);
@@ -281,12 +310,17 @@ export const ContactView: React.FC = () => {
 
     if (!res.success) {
       setMsgSubmitError(
-        res.error ||
-          (isBn ? 'বার্তা সংরক্ষণ করা যায়নি।' : 'Could not save your message.')
+        res.networkError || isNetworkError(res.error)
+          ? isBn
+            ? 'সার্ভারের সাথে সংযোগ হচ্ছে না। ইন্টারনেট চেক করে আবার চেষ্টা করুন।'
+            : 'Unable to reach the server. Please check your connection and try again.'
+          : res.error ||
+              (isBn ? 'বার্তা সংরক্ষণ করা যায়নি।' : 'Could not save your message.')
       );
       return;
     }
 
+    setLastSubmitAt(Date.now());
     setDraftGenerated(true);
     setFormData({ name: '', contact: '', subject: '', message: '' });
   };
@@ -315,6 +349,12 @@ export const ContactView: React.FC = () => {
           isBn
             ? 'স্ট্যাটাস ট্র্যাকার সক্রিয় করতে Admin Dashboard থেকে সর্বশেষ SQL আপডেটটি Run করুন।'
             : 'Please run the latest SQL update from the Admin Dashboard to enable live status lookup.'
+        );
+      } else if (res.networkError || isNetworkError(res.error)) {
+        setTrackError(
+          isBn
+            ? 'সার্ভারের সাথে সংযোগ হচ্ছে না। ইন্টারনেট চেক করে আবার চেষ্টা করুন।'
+            : 'Unable to reach the server. Please check your connection and try again.'
         );
       } else {
         setTrackError(
@@ -669,6 +709,17 @@ export const ContactView: React.FC = () => {
                   </div>
                 ) : (
                   <form onSubmit={handleBookingSubmit} className="space-y-4" noValidate>
+                    {/* Invisible anti-bot honeypot field */}
+                    <input
+                      type="text"
+                      name="website"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      aria-hidden="true"
+                      className="hidden"
+                    />
                     {/* Patient Name */}
                     <div>
                       <label

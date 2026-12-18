@@ -4,212 +4,379 @@ import * as THREE from 'three';
 export const Hero3DScanner: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : true
+  );
   const [hasWebGlError, setHasWebGlError] = useState(false);
   const animFrameId = useRef<number | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current || !containerRef.current) return;
 
-    // Check prefers-reduced-motion
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReducedMotion) {
-      setIsPlaying(false);
-    }
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let renderer: THREE.WebGLRenderer | null = null;
-    let scene: THREE.Scene;
-    let camera: THREE.PerspectiveCamera;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
 
     try {
-      scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(
-        45,
-        containerRef.current.clientWidth / containerRef.current.clientHeight,
-        0.1,
-        100
-      );
-      camera.position.set(0, 1.2, 5.5);
+      const isSoftwareGl = (() => {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      })();
+
+      const scene = new THREE.Scene();
+      const initW = Math.max(1, container.clientWidth);
+      const initH = Math.max(1, container.clientHeight);
+      const camera = new THREE.PerspectiveCamera(40, initW / initH, 0.1, 400);
+      camera.position.set(0, 0, initW < initH ? 8.2 : 7.4);
 
       renderer = new THREE.WebGLRenderer({
-        canvas: canvasRef.current,
+        canvas,
         alpha: true,
-        antialias: true,
+        antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
       });
-      renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(2, window.devicePixelRatio || 1));
+      renderer.setSize(initW, initH, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      renderer.setClearColor(0x000000, 0);
 
-      // Lighting
-      const ambientLight = new THREE.AmbientLight(0x151D38, 2.5);
-      scene.add(ambientLight);
+      // Centered small-scale Network Globe group
+      const globe = new THREE.Group();
+      const tiltG = new THREE.Group();
+      tiltG.add(globe);
+      tiltG.position.set(0, -0.05, 0);
+      scene.add(tiltG);
 
-      const cyanKeyLight = new THREE.PointLight(0x42D8D5, 3.5, 20);
-      cyanKeyLight.position.set(2, 3, 3);
-      scene.add(cyanKeyLight);
-
-      const orangeRimLight = new THREE.PointLight(0xFF873B, 2.8, 15);
-      orangeRimLight.position.set(-2.5, -1, 2);
-      scene.add(orangeRimLight);
-
-      // Main Scanner Group
-      const scannerGroup = new THREE.Group();
-      scene.add(scannerGroup);
-
-      // 1. Outer Dark Metallic Gantry Ring
-      const outerGantryGeo = new THREE.TorusGeometry(1.6, 0.45, 24, 64);
-      const gantryMat = new THREE.MeshStandardMaterial({
-        color: 0x11162C,
-        metalness: 0.85,
-        roughness: 0.25,
-      });
-      const outerGantry = new THREE.Mesh(outerGantryGeo, gantryMat);
-      scannerGroup.add(outerGantry);
-
-      // 2. Cyan Glowing Inner Rim
-      const innerRimGeo = new THREE.TorusGeometry(1.18, 0.04, 16, 64);
-      const cyanGlowMat = new THREE.MeshBasicMaterial({
-        color: 0x42D8D5,
-        wireframe: false,
-      });
-      const innerRim = new THREE.Mesh(innerRimGeo, cyanGlowMat);
-      scannerGroup.add(innerRim);
-
-      // 3. Orange Accent Arc (Echoing SK Logo border)
-      const orangeArcGeo = new THREE.TorusGeometry(1.72, 0.035, 12, 48, Math.PI * 0.9);
-      const orangeArcMat = new THREE.MeshBasicMaterial({
-        color: 0xFF873B,
-      });
-      const orangeArc = new THREE.Mesh(orangeArcGeo, orangeArcMat);
-      orangeArc.rotation.z = Math.PI * 0.3;
-      scannerGroup.add(orangeArc);
-
-      // 4. Scanner Bed / Patient Couch
-      const tableGeo = new THREE.BoxGeometry(0.8, 0.1, 3.2);
-      const tableMat = new THREE.MeshStandardMaterial({
-        color: 0x151D38,
-        metalness: 0.6,
-        roughness: 0.4,
-      });
-      const table = new THREE.Mesh(tableGeo, tableMat);
-      table.position.set(0, -0.45, 0.5);
-      scannerGroup.add(table);
-
-      // Table support stand
-      const standGeo = new THREE.CylinderGeometry(0.12, 0.2, 0.8, 16);
-      const standMat = new THREE.MeshStandardMaterial({
-        color: 0x0E1325,
-        metalness: 0.8,
-        roughness: 0.3,
-      });
-      const stand = new THREE.Mesh(standGeo, standMat);
-      stand.position.set(0, -0.9, 1.2);
-      scannerGroup.add(stand);
-
-      // 5. Translucent Synthetic Scan Planes (Synthetic slice grid)
-      const scanPlanesGroup = new THREE.Group();
-      const planeGeo = new THREE.PlaneGeometry(1.2, 1.2);
-      const planeMat = new THREE.MeshBasicMaterial({
-        color: 0x42D8D5,
-        transparent: true,
-        opacity: 0.18,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-
-      for (let i = -3; i <= 3; i++) {
-        const slice = new THREE.Mesh(planeGeo, planeMat);
-        slice.position.z = i * 0.22;
-        scanPlanesGroup.add(slice);
-      }
-      scannerGroup.add(scanPlanesGroup);
-
-      // 6. Sweeping Laser / Scan Line Plane
-      const sweepLineGeo = new THREE.PlaneGeometry(1.3, 0.04);
-      const sweepLineMat = new THREE.MeshBasicMaterial({
-        color: 0x5EEAD4,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      });
-      const sweepLine = new THREE.Mesh(sweepLineGeo, sweepLineMat);
-      sweepLine.rotation.y = Math.PI / 2;
-      scannerGroup.add(sweepLine);
-
-      // Initial orientation
-      scannerGroup.rotation.y = -0.35;
-      scannerGroup.rotation.x = 0.18;
-
-      // Mouse Parallax (limited to 5 degrees)
-      let targetRotX = 0.18;
-      let targetRotY = -0.35;
-
-      const handleMouseMove = (e: MouseEvent) => {
-        if (!containerRef.current) return;
-        const rect = containerRef.current.getBoundingClientRect();
-        const x = (e.clientX - rect.left) / rect.width - 0.5;
-        const y = (e.clientY - rect.top) / rect.height - 0.5;
-        targetRotY = -0.35 + x * 0.15; // ~8.5 degrees max
-        targetRotX = 0.18 + y * 0.12;
+      const hs = (x: number, y: number, z: number) => {
+        const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
+        return s - Math.floor(s);
+      };
+      const vn = (x: number, y: number, z: number) => {
+        const ix = Math.floor(x),
+          iy = Math.floor(y),
+          iz = Math.floor(z),
+          fx = x - ix,
+          fy = y - iy,
+          fz = z - iz;
+        const u = fx * fx * (3 - 2 * fx),
+          v = fy * fy * (3 - 2 * fy),
+          w = fz * fz * (3 - 2 * fz);
+        const L = (a: number, b: number, k: number) => a + (b - a) * k;
+        return L(
+          L(
+            L(hs(ix, iy, iz), hs(ix + 1, iy, iz), u),
+            L(hs(ix, iy + 1, iz), hs(ix + 1, iy + 1, iz), u),
+            v
+          ),
+          L(
+            L(hs(ix, iy, iz + 1), hs(ix + 1, iy, iz + 1), u),
+            L(hs(ix, iy + 1, iz + 1), hs(ix + 1, iy + 1, iz + 1), u),
+            v
+          ),
+          w
+        );
       };
 
-      const container = containerRef.current;
-      container.addEventListener('mousemove', handleMouseMove);
+      const RAD = 1.65;
+      const NC = 5200;
+      const keep: number[] = [];
+      const ga = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < NC; i++) {
+        const y = 1 - (i / (NC - 1)) * 2;
+        const r = Math.sqrt(1 - y * y);
+        const th = ga * i;
+        const x = Math.cos(th) * r;
+        const z = Math.sin(th) * r;
+        const n =
+          vn(x * 1.7 + 5, y * 1.7 + 1, z * 1.7 + 3) * 0.65 +
+          vn(x * 4 + 9, y * 4, z * 4) * 0.35;
+        if (n > 0.5 || Math.random() < 0.04) {
+          keep.push(x * RAD, y * RAD, z * RAD);
+        }
+      }
 
-      // Animation Loop
-      let clock = new THREE.Clock();
+      const PU = {
+        uC: { value: new THREE.Color('#42D8D5') },
+        uS: { value: 1.05 },
+        uPR: { value: renderer.getPixelRatio() },
+      };
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+      globe.add(
+        new THREE.Points(
+          pg,
+          new THREE.ShaderMaterial({
+            uniforms: PU,
+            transparent: true,
+            depthWrite: false,
+            vertexShader:
+              'uniform float uS,uPR;varying float vF;void main(){vec3 n=normalize(normalMatrix*normalize(position));vF=smoothstep(-.3,.5,n.z);vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=uS*uPR*(20./-mv.z);}',
+            fragmentShader:
+              'uniform vec3 uC;varying float vF;void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;gl_FragColor=vec4(uC,(1.-smoothstep(.3,.5,d))*mix(.16,1.,vF));}',
+          })
+        )
+      );
+
+      const IU = {
+        uBg: { value: new THREE.Color('#0B1026') },
+        uA: { value: new THREE.Color('#283E86') },
+      };
+      globe.add(
+        new THREE.Mesh(
+          new THREE.SphereGeometry(RAD * 0.985, 56, 28),
+          new THREE.ShaderMaterial({
+            uniforms: IU,
+            vertexShader:
+              'varying vec3 vN;void main(){vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+            fragmentShader:
+              'uniform vec3 uBg,uA;varying vec3 vN;void main(){float f=pow(1.-max(vN.z,0.),2.5);gl_FragColor=vec4(mix(uBg*1.25,uA,f*.85),1.);}',
+          })
+        )
+      );
+
+      const atm = new THREE.Mesh(
+        new THREE.SphereGeometry(RAD * 1.22, 56, 28),
+        new THREE.ShaderMaterial({
+          uniforms: IU,
+          side: THREE.BackSide,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          vertexShader:
+            'varying vec3 vN;void main(){vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+          fragmentShader:
+            'uniform vec3 uA;varying vec3 vN;void main(){float i=pow(clamp(.72+vN.z,0.,1.),3.5);gl_FragColor=vec4(uA*i*1.35,1.);}',
+        })
+      );
+      tiltG.add(atm);
+
+      const AU = {
+        uT: { value: 0 },
+        uC: { value: new THREE.Color('#FF873B') },
+      };
+      const arcMat = new THREE.ShaderMaterial({
+        uniforms: AU,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader:
+          'attribute float aU,aO;varying float vU,vO;void main(){vU=aU;vO=aO;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+        fragmentShader:
+          'uniform vec3 uC;uniform float uT;varying float vU,vO;void main(){float h=fract(uT*.22+vO)*1.4-.2;float d=h-vU;float tr=d>0.?exp(-d*7.):0.;tr*=step(d,.6);float a=.15+tr*1.25;gl_FragColor=vec4(mix(uC,vec3(1.),tr*.35)*a,1.);}',
+      });
+      const endMat = new THREE.ShaderMaterial({
+        uniforms: { uC: AU.uC, uT: AU.uT, uPR: PU.uPR },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader:
+          'uniform float uPR,uT;attribute float aO;varying float vP;void main(){vP=.5+.5*sin(uT*3.+aO*30.);vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=uPR*(65.+vP*45.)/-mv.z;}',
+        fragmentShader:
+          'uniform vec3 uC;varying float vP;void main(){float d=length(gl_PointCoord-.5);float a=smoothstep(.5,.0,d)*.6+(1.-smoothstep(.0,.05,abs(d-.25-vP*.15)))*.5;gl_FragColor=vec4(uC*a,1.);}',
+      });
+
+      const buildArcs = (n: number) => {
+        const p: number[] = [];
+        const u: number[] = [];
+        const o: number[] = [];
+        const ep: number[] = [];
+        const eo: number[] = [];
+        const S = 44;
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const prev = new THREE.Vector3();
+        const countPts = keep.length / 3;
+        let created = 0;
+        let attempts = 0;
+
+        while (created < n && attempts < n * 10 && countPts > 1) {
+          attempts++;
+          const i = Math.floor(Math.random() * countPts);
+          const j = Math.floor(Math.random() * countPts);
+          a.fromArray(keep, i * 3).normalize();
+          b.fromArray(keep, j * 3).normalize();
+          const ang = a.angleTo(b);
+          if (ang < 0.3 || ang > 2.4) continue;
+
+          const off = Math.random();
+          let hasPrev = false;
+          const sinAng = Math.sin(ang);
+          for (let s = 0; s <= S; s++) {
+            const tt = s / S;
+            const sa = Math.sin((1 - tt) * ang) / sinAng;
+            const sb = Math.sin(tt * ang) / sinAng;
+            c.copy(a)
+              .multiplyScalar(sa)
+              .addScaledVector(b, sb)
+              .normalize()
+              .multiplyScalar(RAD * (1 + Math.sin(Math.PI * tt) * (0.08 + ang * 0.12)));
+            if (hasPrev) {
+              p.push(prev.x, prev.y, prev.z, c.x, c.y, c.z);
+              u.push((s - 1) / S, tt);
+              o.push(off, off);
+            }
+            prev.copy(c);
+            hasPrev = true;
+          }
+          ep.push(a.x * RAD, a.y * RAD, a.z * RAD, b.x * RAD, b.y * RAD, b.z * RAD);
+          eo.push(off, off + 0.5);
+          created++;
+        }
+
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+        g.setAttribute('aU', new THREE.Float32BufferAttribute(u, 1));
+        g.setAttribute('aO', new THREE.Float32BufferAttribute(o, 1));
+        const arcs = new THREE.LineSegments(g, arcMat);
+
+        const eg = new THREE.BufferGeometry();
+        eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3));
+        eg.setAttribute('aO', new THREE.Float32BufferAttribute(eo, 1));
+        const ends = new THREE.Points(eg, endMat);
+
+        globe.add(arcs, ends);
+      };
+
+      buildArcs(22);
+
+      // Pointer parallax scoped to container
+      const ptr = { x: 0, y: 0, tx: 0, ty: 0 };
+      const handlePointerMove = (e: PointerEvent) => {
+        const rect = container.getBoundingClientRect();
+        ptr.tx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        ptr.ty = 1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2;
+      };
+      const handlePointerLeave = () => {
+        ptr.tx = 0;
+        ptr.ty = 0;
+      };
+      container.addEventListener('pointermove', handlePointerMove);
+      container.addEventListener('pointerleave', handlePointerLeave);
+
       let isVisible = true;
-
+      let isInViewport = true;
       const handleVisibilityChange = () => {
         isVisible = !document.hidden;
       };
       document.addEventListener('visibilitychange', handleVisibilityChange);
+      const intersectionObserver =
+        typeof IntersectionObserver !== 'undefined'
+          ? new IntersectionObserver((entries) => {
+              isInViewport = entries.some((e) => e.isIntersecting);
+            })
+          : null;
+      intersectionObserver?.observe(container);
 
-      const render = () => {
-        if (isPlaying && isVisible) {
-          const delta = clock.getDelta();
-          const elapsedTime = clock.getElapsedTime();
+      let t = 0;
+      let rotY = 0;
+      let last = performance.now();
+      const motionScale = prefersReducedMotion ? 0.15 : 1;
 
-          // Subtle idling rotation
-          scannerGroup.rotation.y += (targetRotY - scannerGroup.rotation.y) * 0.05;
-          scannerGroup.rotation.x += (targetRotX - scannerGroup.rotation.x) * 0.05;
-
-          // Inner rim gentle pulsation
-          const pulse = (Math.sin(elapsedTime * 2) + 1) * 0.5;
-          cyanKeyLight.intensity = 3.0 + pulse * 1.5;
-
-          // Sweeping scan line
-          sweepLine.position.z = Math.sin(elapsedTime * 1.8) * 0.8;
-          sweepLine.position.y = Math.cos(elapsedTime * 1.8) * 0.2;
-
-          // Subtle scan planes oscillation
-          scanPlanesGroup.position.z = Math.sin(elapsedTime * 0.8) * 0.1;
+      const afterDraw = (cb: () => void) => {
+        if (!renderer) return;
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (!gl.fenceSync) {
+          animFrameId.current = window.setTimeout(cb, 80);
+          return;
         }
-
-        renderer?.render(scene, camera);
-        animFrameId.current = requestAnimationFrame(render);
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (state === gl.UNSIGNALED) {
+            animFrameId.current = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            animFrameId.current = window.setTimeout(cb, 80);
+          }
+        };
+        animFrameId.current = window.setTimeout(poll, 5);
       };
 
-      render();
+      const render = (now = performance.now()) => {
+        const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+        last = now;
 
-      // Resize observer
+        if (isPlaying && isVisible && isInViewport) {
+          const k = Math.min(1, dt * 4);
+          ptr.x += (ptr.tx - ptr.x) * k;
+          ptr.y += (ptr.ty - ptr.y) * k;
+          t += dt * motionScale;
+          AU.uT.value = t;
+          rotY += dt * 0.4 * 0.35 * motionScale;
+          globe.rotation.y = rotY + ptr.x * 0.6;
+          tiltG.rotation.x = 0.4 * 0.5 - ptr.y * 0.25;
+          tiltG.rotation.z = 0.4 * 0.18;
+          renderer?.render(scene, camera);
+        } else if (!isPlaying) {
+          tiltG.rotation.x = 0.4 * 0.5;
+          tiltG.rotation.z = 0.4 * 0.18;
+          renderer?.render(scene, camera);
+        }
+
+        if (isSoftwareGl) {
+          afterDraw(() => render(performance.now()));
+        } else {
+          animFrameId.current = requestAnimationFrame(render);
+        }
+      };
+
+      renderer.render(scene, camera);
+      if (isSoftwareGl) {
+        afterDraw(() => render(performance.now()));
+      } else {
+        animFrameId.current = requestAnimationFrame(render);
+      }
+
       const resizeObserver = new ResizeObserver((entries) => {
-        for (let entry of entries) {
+        for (const entry of entries) {
           const { width, height } = entry.contentRect;
           if (width > 0 && height > 0 && renderer) {
-            camera.aspect = width / height;
+            const aspect = width / height;
+            camera.aspect = aspect;
+            camera.position.z = aspect < 1 ? 8.2 : 7.4;
             camera.updateProjectionMatrix();
-            renderer.setSize(width, height);
+            renderer.setSize(width, height, false);
+            PU.uPR.value = renderer.getPixelRatio();
           }
         }
       });
       resizeObserver.observe(container);
 
       return () => {
-        if (animFrameId.current) cancelAnimationFrame(animFrameId.current);
-        container.removeEventListener('mousemove', handleMouseMove);
+        if (animFrameId.current) {
+          cancelAnimationFrame(animFrameId.current);
+          clearTimeout(animFrameId.current);
+        }
+        container.removeEventListener('pointermove', handlePointerMove);
+        container.removeEventListener('pointerleave', handlePointerLeave);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
+        intersectionObserver?.disconnect();
         resizeObserver.disconnect();
+
+        scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          if (mesh.material) {
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            mats.forEach((m) => m.dispose());
+          }
+        });
         renderer?.dispose();
       };
     } catch (err) {
@@ -219,12 +386,14 @@ export const Hero3DScanner: React.FC = () => {
   }, [isPlaying]);
 
   return (
-    <div
-      id="radiology-3d-scanner-container"
-      ref={containerRef}
-      className="relative w-full h-[320px] sm:h-[400px] lg:h-[460px] rounded-2xl bg-[#11162C]/70 border border-[#20284A] overflow-hidden group select-none shadow-2xl"
-      aria-label="3D Medical Imaging CT/MRI Scanner Presentation"
-    >
+    <div className="relative w-full">
+      <div aria-hidden="true" className="backlight-glow" />
+      <div
+        id="radiology-3d-scanner-container"
+        ref={containerRef}
+        className="relative z-10 w-full h-[320px] sm:h-[400px] lg:h-[460px] rounded-2xl bg-[#11162C]/85 border border-[#20284A] overflow-hidden group select-none shadow-2xl"
+        aria-label="3D Medical Imaging CT/MRI Scanner Presentation"
+      >
       {/* Background radial glow */}
       <div className="absolute inset-0 bg-radial from-[#1A254D]/50 via-transparent to-transparent pointer-events-none" />
 
@@ -266,6 +435,7 @@ export const Hero3DScanner: React.FC = () => {
           </span>
         </div>
       )}
+      </div>
     </div>
   );
 };

@@ -3,11 +3,15 @@ import { ShieldCheck, MapPin, FileText } from 'lucide-react';
 import { siteConfig } from '../data/content';
 import { CvModal } from './CvModal';
 import { useOwnerProfile } from '../context/OwnerProfileContext';
+import { isSafeImageUrl } from '../lib/security';
 
 interface PersonalPortraitProps {
   className?: string;
   imageSrc?: string;
 }
+
+const PERMANENT_PORTRAIT_URL =
+  'https://res.cloudinary.com/v6celbjp/image/upload/v1797604215/krish_pp.jpg';
 
 export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
   className = '',
@@ -15,58 +19,22 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
 }) => {
   const [isCvOpen, setIsCvOpen] = useState(false);
   const { ownerInfo } = useOwnerProfile();
-  const [currentImage, setCurrentImage] = useState<string | null>(() => {
-    if (imageSrc) return imageSrc;
-    if (ownerInfo.portrait_url) return ownerInfo.portrait_url;
-    try {
-      return localStorage.getItem('srikrishna_portrait_photo');
-    } catch {
-      return null;
-    }
-  });
+  const [imgLoadError, setImgLoadError] = useState(false);
+
+  const candidateImage = imageSrc || ownerInfo.portrait_url || PERMANENT_PORTRAIT_URL;
+  const currentImage = isSafeImageUrl(candidateImage) ? candidateImage : PERMANENT_PORTRAIT_URL;
 
   useEffect(() => {
-    if (ownerInfo.portrait_url && !imageSrc) {
-      setCurrentImage(ownerInfo.portrait_url);
-    }
-  }, [ownerInfo.portrait_url, imageSrc]);
-
-  // Check for public image assets if none currently loaded
-  useEffect(() => {
-    if (!currentImage) {
-      const testPaths = [
-        '/KRISHNA PICK.jpeg',
-        '/KRISHNA%20PICK.jpeg',
-        '/KRISHNA PICK.jpg',
-        '/krishna_pick.jpeg',
-        '/krishna-pick.jpeg',
-        '/krishna.jpeg',
-        '/krish pp.jpg',
-        '/krish_pp.jpg',
-        '/krish-pp.jpg',
-        '/krish.jpg',
-        '/profile.jpg',
-      ];
-      for (const path of testPaths) {
-        const img = new Image();
-        img.onload = () => {
-          setCurrentImage(path);
-          try {
-            localStorage.setItem('srikrishna_portrait_photo', path);
-          } catch {
-            // ignore
-          }
-        };
-        img.src = path;
-      }
-    }
+    setImgLoadError(false);
   }, [currentImage]);
 
   return (
-    <div
-      id="personal-portrait-card"
-      className={`golden-thin-card transition-all w-full max-w-[440px] mt-3.5 sm:mt-5 ${className}`}
-    >
+    <div className={`relative w-full max-w-[440px] mt-3.5 sm:mt-5 ${className}`}>
+      <div aria-hidden="true" className="backlight-glow" />
+      <div
+        id="personal-portrait-card"
+        className="golden-thin-card transition-all w-full relative z-10"
+      >
       <div className="relative w-full rounded-[14px] bg-[#12182F] p-3 sm:p-4 overflow-hidden shadow-xl border border-[#20284A]">
         {/* ID Card Lanyard Punch Slot */}
         <div className="flex justify-center -mt-1 mb-2">
@@ -119,12 +87,13 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
           <div
             className="relative w-24 sm:w-28 h-28 sm:h-32 rounded-lg overflow-hidden border-2 border-[#42D8D5]/60 bg-[#00AEEF] shrink-0 shadow-md select-none"
           >
-            {currentImage ? (
+            {currentImage && !imgLoadError ? (
               /* Real portrait photo */
               <img
                 src={currentImage}
                 alt="Srikrishna Bar - Radiology Technologist"
                 referrerPolicy="no-referrer"
+                onError={() => setImgLoadError(true)}
                 className="w-full h-full object-cover object-top pointer-events-none"
               />
             ) : (
@@ -305,6 +274,7 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
         onClose={() => setIsCvOpen(false)}
         portraitImage={currentImage}
       />
+      </div>
     </div>
   );
 };

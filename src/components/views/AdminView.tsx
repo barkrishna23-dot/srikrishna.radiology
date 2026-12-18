@@ -41,9 +41,12 @@ import {
   ADMIN_SESSION_STORAGE_KEY,
   SUPABASE_PROJECT_ID,
   SUPABASE_SETUP_SQL,
+  SUPABASE_URL,
+  checkOwnerInfoSchemaReady,
   deleteAppointment,
   fetchAdminAppointments,
   getAdminStatus,
+  isNetworkError,
   loginAdmin,
   logoutAdmin,
   registerFirstAdmin,
@@ -51,11 +54,16 @@ import {
   updateAdminProfile,
   updateAdminVisibility,
   updateAppointmentStatus,
-  verifyAdminSession,
 } from '../../lib/supabase';
+import {
+  safeMailtoHref,
+  safeTelHref,
+  safeWhatsAppHref,
+} from '../../lib/security';
 
 type AdminGateState =
   | 'checking'
+  | 'connection_error'
   | 'needs_schema'
   | 'register_first_admin'
   | 'login'
@@ -76,6 +84,7 @@ export const AdminView: React.FC = () => {
   // SQL Copy state
   const [copiedSql, setCopiedSql] = useState(false);
   const [schemaErrorDetail, setSchemaErrorDetail] = useState('');
+  const [connectionErrorDetail, setConnectionErrorDetail] = useState('');
 
   // Login form state
   const [loginUserId, setLoginUserId] = useState('');
@@ -97,6 +106,8 @@ export const AdminView: React.FC = () => {
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(false);
   const [appointmentsError, setAppointmentsError] = useState('');
+  const [appointmentsSuccess, setAppointmentsSuccess] = useState('');
+  const [needsSqlUpgradeBanner, setNeedsSqlUpgradeBanner] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AppointmentStatus>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -146,32 +157,49 @@ export const AdminView: React.FC = () => {
     }
   };
 
+  const handleSessionExpired = useCallback(() => {
+    try {
+      localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setSessionToken('');
+    setProfile(null);
+    setGateState('login');
+  }, []);
+
+  const checkUpgradeBanner = useCallback(async () => {
+    const health = await checkOwnerInfoSchemaReady();
+    setNeedsSqlUpgradeBanner(health.needsUpgrade);
+  }, []);
+
   const loadAppointments = useCallback(async (token: string) => {
     setAppointmentsLoading(true);
     setAppointmentsError('');
     const res = await fetchAdminAppointments(token);
     setAppointmentsLoading(false);
     if (!res.success) {
-      setAppointmentsError(res.error || 'Failed to load appointments.');
       if (res.error?.toLowerCase().includes('unauthorized')) {
-        try {
-          localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-        } catch {
-          // ignore
-        }
-        setSessionToken('');
-        setProfile(null);
-        setGateState('login');
+        handleSessionExpired();
+        return;
       }
+      setAppointmentsError(
+        res.networkError || isNetworkError(res.error)
+          ? isBn
+            ? 'সুপাবেস সার্ভারে সংযোগ করা যাচ্ছে না। ইন্টারনেট বা প্রোজেক্ট স্ট্যাটাস চেক করুন।'
+            : 'Cannot reach Supabase server. Check your internet or project status.'
+          : res.error || 'Failed to load appointments.'
+      );
       return;
     }
     setAppointments(res.appointments);
-  }, []);
+  }, [handleSessionExpired, isBn]);
 
   const checkAdminState = useCallback(async () => {
     setGateState('checking');
     setAuthError('');
     setSchemaErrorDetail('');
+    setConnectionErrorDetail('');
 
     const status = await getAdminStatus();
     if (status.needsSchema) {
@@ -180,37 +208,26 @@ export const AdminView: React.FC = () => {
       return;
     }
 
+    if (status.networkError || status.error) {
+      setConnectionErrorDetail(status.error || 'TypeError: Failed to fetch');
+      setGateState('connection_error');
+      return;
+    }
+
     if (!status.exists) {
       setGateState('register_first_admin');
       return;
     }
 
-    let savedToken = '';
+    // Clear any legacy token stored in localStorage (sessions are now kept in memory only)
     try {
-      savedToken = localStorage.getItem(ADMIN_SESSION_STORAGE_KEY) || '';
+      localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
     } catch {
-      savedToken = '';
-    }
-
-    if (savedToken) {
-      const sessionRes = await verifyAdminSession(savedToken);
-      if (sessionRes.valid && sessionRes.profile) {
-        setSessionToken(savedToken);
-        setProfile(sessionRes.profile);
-        syncSettingsFields(sessionRes.profile);
-        setGateState('authenticated');
-        loadAppointments(savedToken);
-        return;
-      }
-      try {
-        localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
+      // ignore
     }
 
     setGateState('login');
-  }, [loadAppointments]);
+  }, []);
 
   useEffect(() => {
     checkAdminState();
@@ -245,11 +262,11 @@ export const AdminView: React.FC = () => {
       );
       return;
     }
-    if (regPassword.length < 6) {
+    if (regPassword.length < 8) {
       setAuthError(
         isBn
-          ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।'
-          : 'Password must be at least 6 characters.'
+          ? 'নিরাপত্তার জন্য পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
+          : 'Password must be at least 8 characters for security.'
       );
       return;
     }
@@ -273,6 +290,14 @@ export const AdminView: React.FC = () => {
     setAuthLoading(false);
 
     if (!res.success || !res.token || !res.profile) {
+      if (res.networkError || isNetworkError(res.error)) {
+        setAuthError(
+          isBn
+            ? `সুপাবেস সার্ভারে (${SUPABASE_URL}) সংযোগ করা যাচ্ছে না। প্রোজেক্টটি Paused থাকলে Resume করুন অথবা ইন্টারনেট/VPN/Ad-blocker চেক করে আবার চেষ্টা করুন।`
+            : `Cannot connect to Supabase (${SUPABASE_URL}). Resume the project if paused, or check your network/VPN/ad-blocker and try again.`
+        );
+        return;
+      }
       setAuthError(
         res.error ||
           (isBn ? 'অ্যাডমিন অ্যাকাউন্ট তৈরি করা যায়নি।' : 'Failed to create admin account.')
@@ -280,17 +305,13 @@ export const AdminView: React.FC = () => {
       return;
     }
 
-    try {
-      localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, res.token);
-    } catch {
-      // ignore
-    }
     setSessionToken(res.token);
     setProfile(res.profile);
     syncSettingsFields(res.profile);
     setGateState('authenticated');
     loadAppointments(res.token);
     refreshOwnerInfo();
+    checkUpgradeBanner();
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -311,6 +332,14 @@ export const AdminView: React.FC = () => {
     setAuthLoading(false);
 
     if (!res.success || !res.token || !res.profile) {
+      if (res.networkError || isNetworkError(res.error)) {
+        setAuthError(
+          isBn
+            ? `সুপাবেস সার্ভারে (${SUPABASE_URL}) সংযোগ করা যাচ্ছে না। প্রোজেক্টটি Paused থাকলে Resume করুন অথবা ইন্টারনেট/VPN/Ad-blocker চেক করে আবার চেষ্টা করুন।`
+            : `Cannot connect to Supabase (${SUPABASE_URL}). Resume the project if paused, or check your network/VPN/ad-blocker and try again.`
+        );
+        return;
+      }
       setAuthError(
         res.error ||
           (isBn
@@ -320,17 +349,14 @@ export const AdminView: React.FC = () => {
       return;
     }
 
-    try {
-      localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, res.token);
-    } catch {
-      // ignore
-    }
     setSessionToken(res.token);
     setProfile(res.profile);
     syncSettingsFields(res.profile);
     setLoginPassword('');
     setGateState('authenticated');
     loadAppointments(res.token);
+    refreshOwnerInfo();
+    checkUpgradeBanner();
   };
 
   const handleLogout = async () => {
@@ -350,25 +376,65 @@ export const AdminView: React.FC = () => {
 
   const handleStatusChange = async (id: string, newStatus: AppointmentStatus) => {
     if (!sessionToken) return;
+    setAppointmentsError('');
+    setAppointmentsSuccess('');
     setUpdatingId(id);
     const res = await updateAppointmentStatus(sessionToken, id, newStatus);
     setUpdatingId(null);
-    if (res.success) {
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+    if (!res.success) {
+      if (res.error?.toLowerCase().includes('unauthorized')) {
+        handleSessionExpired();
+        return;
+      }
+      setAppointmentsError(
+        res.networkError || isNetworkError(res.error)
+          ? isBn
+            ? 'স্ট্যাটাস সেভ করা যায়নি — সুপাবেস সার্ভারে সংযোগ হচ্ছে না।'
+            : 'Could not save status — unable to reach Supabase.'
+          : res.error || (isBn ? 'স্ট্যাটাস আপডেট ব্যর্থ হয়েছে।' : 'Failed to update status.')
       );
+      return;
     }
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+    );
+    setAppointmentsSuccess(
+      isBn
+        ? `অ্যাপয়েন্টমেন্ট স্ট্যাটাস সফলভাবে "${newStatus}" হিসেবে Supabase-এ সেভ হয়েছে।`
+        : `Appointment status saved to Supabase as "${newStatus}".`
+    );
+    setTimeout(() => setAppointmentsSuccess(''), 3000);
   };
 
   const handleDeleteAppointment = async (id: string) => {
     if (!sessionToken) return;
+    setAppointmentsError('');
+    setAppointmentsSuccess('');
     setUpdatingId(id);
     const res = await deleteAppointment(sessionToken, id);
     setUpdatingId(null);
     setConfirmDeleteId(null);
-    if (res.success) {
-      setAppointments((prev) => prev.filter((a) => a.id !== id));
+    if (!res.success) {
+      if (res.error?.toLowerCase().includes('unauthorized')) {
+        handleSessionExpired();
+        return;
+      }
+      setAppointmentsError(
+        res.networkError || isNetworkError(res.error)
+          ? isBn
+            ? 'ডিলিট করা যায়নি — সুপাবেস সার্ভারে সংযোগ হচ্ছে না।'
+            : 'Could not delete — unable to reach Supabase.'
+          : res.error || (isBn ? 'ডিলিট ব্যর্থ হয়েছে।' : 'Failed to delete appointment.')
+      );
+      return;
     }
+    setAppointments((prev) => prev.filter((a) => a.id !== id));
+    setAppointmentsSuccess(
+      isBn
+        ? 'অ্যাপয়েন্টমেন্ট রেকর্ডটি Supabase থেকে মুছে ফেলা হয়েছে।'
+        : 'Appointment deleted from Supabase.'
+    );
+    setTimeout(() => setAppointmentsSuccess(''), 3000);
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -391,11 +457,11 @@ export const AdminView: React.FC = () => {
     }
 
     if (settingsNewPassword || settingsConfirmPassword) {
-      if (settingsNewPassword.length < 6) {
+      if (settingsNewPassword.length < 8) {
         setSettingsError(
           isBn
-            ? 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।'
-            : 'New Password must be at least 6 characters.'
+            ? 'নিরাপত্তার জন্য নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
+            : 'New Password must be at least 8 characters for security.'
         );
         return;
       }
@@ -420,11 +486,19 @@ export const AdminView: React.FC = () => {
     setSettingsSaving(false);
 
     if (!res.success || !res.profile) {
+      if (res.error?.toLowerCase().includes('unauthorized')) {
+        handleSessionExpired();
+        return;
+      }
       setSettingsError(
-        res.error ||
-          (isBn
-            ? 'সুপাবেস ডাটাবেসে আপডেট করা যায়নি।'
-            : 'Failed to update Supabase database.')
+        res.networkError || isNetworkError(res.error)
+          ? isBn
+            ? 'সুপাবেস সার্ভারে সংযোগ হচ্ছে না — প্রোফাইল ও পাসওয়ার্ড সেভ করা যায়নি।'
+            : 'Cannot reach Supabase server — profile and password were not saved.'
+          : res.error ||
+              (isBn
+                ? 'সুপাবেস ডাটাবেসে আপডেট করা যায়নি।'
+                : 'Failed to update Supabase database.')
       );
       return;
     }
@@ -490,15 +564,26 @@ export const AdminView: React.FC = () => {
         setPortraitSaving(false);
 
         if (!res.success) {
+          if (res.error?.toLowerCase().includes('unauthorized')) {
+            handleSessionExpired();
+            return;
+          }
           if (res.needsUpgrade) {
             setPortraitNeedsSqlUpgrade(true);
+            setNeedsSqlUpgradeBanner(true);
             setPortraitMessage(
               isBn
                 ? 'এই ব্রাউজারে ছবি সেভ হয়েছে, তবে সব ডিভাইসে সিঙ্ক করতে নিচের ১-ক্লিক SQL আপডেটটি Supabase-এ Run করুন।'
                 : 'Saved locally. Run the 1-click SQL update below in Supabase to sync this photo across all devices.'
             );
           } else {
-            setPortraitMessage(res.error || 'Could not save photo to cloud.');
+            setPortraitMessage(
+              res.networkError || isNetworkError(res.error)
+                ? isBn
+                  ? 'সুপাবেস সার্ভারে সংযোগ হচ্ছে না — ছবিটি ক্লাউডে সেভ হয়নি।'
+                  : 'Cannot reach Supabase — photo was not saved to the cloud.'
+                : res.error || 'Could not save photo to cloud.'
+            );
           }
           return;
         }
@@ -535,15 +620,26 @@ export const AdminView: React.FC = () => {
     setVisibilitySaving(false);
 
     if (!res.success) {
+      if (res.error?.toLowerCase().includes('unauthorized')) {
+        handleSessionExpired();
+        return;
+      }
       if (res.needsUpgrade) {
         setVisibilityNeedsSqlUpgrade(true);
+        setNeedsSqlUpgradeBanner(true);
         setVisibilityMessage(
           isBn
             ? 'এই ব্রাউজারে সেটিংস সেভ হয়েছে, তবে সব ভিজিটর ও মোবাইল/Chrome-এ সিঙ্ক করতে নিচের ১-ক্লিক আপগ্রেড SQL-টি Supabase-এ Run করুন।'
             : 'Saved on this browser. Run the 1-click SQL upgrade below in Supabase to sync visibility across all visitors and devices.'
         );
       } else {
-        setVisibilityMessage(res.error || 'Could not update visibility in Supabase.');
+        setVisibilityMessage(
+          res.networkError || isNetworkError(res.error)
+            ? isBn
+              ? 'সুপাবেস সার্ভারে সংযোগ হচ্ছে না — এই সেটিংসটি ক্লাউডে সেভ হয়নি।'
+              : 'Cannot reach Supabase — visibility setting was not saved to the cloud.'
+            : res.error || 'Could not update visibility in Supabase.'
+        );
       }
       return;
     }
@@ -561,8 +657,6 @@ export const AdminView: React.FC = () => {
   };
 
   const buildWhatsAppLink = (appt: AppointmentRecord) => {
-    const digits = appt.phone.replace(/[^0-9]/g, '');
-    const waNumber = digits.length === 10 ? `91${digits}` : digits;
     const statusLabel =
       appt.status === 'confirmed'
         ? 'Confirmed'
@@ -576,7 +670,7 @@ export const AdminView: React.FC = () => {
     }${appt.preferred_time ? `সময়: ${appt.preferred_time}\n` : ''}ধন্যবাদ — ${
       profile?.name || siteConfig.ownerName
     } (${profile?.phone || siteConfig.phoneDisplay})`;
-    return `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
+    return safeWhatsAppHref(appt.phone, msg);
   };
 
   const handleExportCsv = () => {
@@ -692,6 +786,80 @@ export const AdminView: React.FC = () => {
               ? 'সুপাবেস লাইভ ডাটাবেসের সাথে সংযোগ যাচাই করা হচ্ছে...'
               : 'Verifying live connection with Supabase database...'}
           </p>
+        </div>
+      )}
+
+      {/* Supabase Unreachable / Connection Error State */}
+      {gateState === 'connection_error' && (
+        <div className="max-w-xl mx-auto rounded-2xl bg-[#151D38] border border-rose-500/40 p-6 sm:p-8 space-y-5 shadow-2xl">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-300 shrink-0">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-xl sm:text-2xl font-bold text-white font-bengali">
+                {isBn
+                  ? 'সুপাবেস ডাটাবেসের সাথে সংযোগ হচ্ছে না'
+                  : 'Cannot Connect to Supabase Database'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#E2E8F5]/80 font-bengali leading-relaxed">
+                {isBn
+                  ? `আপনার ব্রাউজার থেকে সুপাবেস সার্ভারে (${SUPABASE_PROJECT_ID}) পৌঁছানো যাচ্ছে না, তাই এখন অ্যাডমিন রেজিস্ট্রেশন বা লগইন করা যাচ্ছে না।`
+                  : `Your browser cannot reach the Supabase server (${SUPABASE_PROJECT_ID}), so admin registration and login cannot complete right now.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#0B1026] border border-[#20284A] p-4 space-y-2.5 text-xs sm:text-sm font-bengali text-[#E2E8F5]/85">
+            <p className="font-semibold text-[#42D8D5]">
+              {isBn ? 'সম্ভাব্য কারণ ও সমাধান:' : 'Likely Causes & Fixes:'}
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                {isBn
+                  ? 'Supabase Dashboard-এ গিয়ে প্রোজেক্টটি Paused থাকলে Restore / Resume করুন।'
+                  : 'Open your Supabase Dashboard and restore/resume the project if it is paused.'}
+              </li>
+              <li>
+                {isBn
+                  ? 'VPN, Ad-blocker বা ফায়ারওয়াল বন্ধ করে অথবা মোবাইল ডেটা/ভিন্ন নেটওয়ার্কে চেষ্টা করুন।'
+                  : 'Disable VPN/ad-blocker or try switching to mobile data / another network.'}
+              </li>
+              <li>
+                {isBn
+                  ? 'নতুন Supabase প্রোজেক্ট ব্যবহার করতে চাইলে তার নতুন URL ও Publishable Key আপডেট করতে হবে।'
+                  : 'If you switched to a new Supabase project, update its URL and Publishable Key.'}
+              </li>
+            </ul>
+            {connectionErrorDetail && (
+              <p className="pt-2 border-t border-[#20284A] text-[11px] font-mono-tech text-rose-300 break-all">
+                URL: {SUPABASE_URL} | Error: {connectionErrorDetail}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={checkAdminState}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#283E86] hover:bg-[#324db0] text-white border border-[#42D8D5]/40 font-semibold text-xs sm:text-sm transition-all cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4 text-[#42D8D5]" />
+              <span>{isBn ? 'পুনরায় চেষ্টা করুন' : 'Retry Connection'}</span>
+            </button>
+
+            <a
+              href={`https://supabase.com/dashboard/project/${SUPABASE_PROJECT_ID}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1026] hover:bg-[#20284A] text-white border border-[#20284A] hover:border-[#42D8D5]/50 font-semibold text-xs sm:text-sm transition-all"
+            >
+              <ExternalLink className="w-4 h-4 text-[#42D8D5]" />
+              <span>
+                {isBn ? 'Supabase Dashboard খুলুন' : 'Open Supabase Dashboard'}
+              </span>
+            </a>
+          </div>
         </div>
       )}
 
@@ -1057,6 +1225,54 @@ export const AdminView: React.FC = () => {
             </div>
           </div>
 
+          {/* 1-Click Schema Upgrade Banner if newer RPCs are missing */}
+          {needsSqlUpgradeBanner && (
+            <div className="rounded-2xl bg-[#151D38] border border-[#FF873B]/50 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">
+              <div className="flex items-start gap-3">
+                <Database className="w-5 h-5 text-[#FF873B] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-white font-bengali">
+                    {isBn
+                      ? 'Supabase ডাটাবেসে নতুন আপডেট বাকি আছে (১-ক্লিক ফিক্স)'
+                      : 'Supabase Database Upgrade Needed (1-Click Fix)'}
+                  </p>
+                  <p className="text-xs text-[#E2E8F5]/80 font-bengali leading-relaxed">
+                    {isBn
+                      ? 'প্রোফাইল সিঙ্ক, পোর্ট্রেট, ক্রিয়েটিভ/পোর্টফোলিও কন্ট্রোল ও বুকিং স্ট্যাটাস চেক ত্রুটি ছাড়া চালাতে নিচের SQL কোডটি কপি করে Supabase SQL Editor-এ একবার Run করুন।'
+                      : 'To prevent errors when syncing profile, portrait, section visibility, and booking status checks, copy and run the SQL script once in Supabase SQL Editor.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopySql}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#42D8D5] hover:bg-[#5eead4] text-[#0B1026] font-bold text-xs cursor-pointer"
+                >
+                  {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedSql ? (isBn ? 'কপি হয়েছে!' : 'Copied!') : isBn ? 'SQL কপি' : 'Copy SQL'}</span>
+                </button>
+                <a
+                  href={`https://supabase.com/dashboard/project/${SUPABASE_PROJECT_ID}/sql/new`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1026] hover:bg-[#20284A] text-white border border-[#20284A] font-semibold text-xs"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#42D8D5]" />
+                  <span>{isBn ? 'SQL Editor' : 'SQL Editor'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={checkUpgradeBanner}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#283E86] hover:bg-[#324db0] text-white border border-[#42D8D5]/40 font-semibold text-xs cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#42D8D5]" />
+                  <span>{isBn ? 'যাচাই' : 'Verify'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Navigation Tabs */}
           <div className="flex flex-wrap gap-2">
             <button
@@ -1202,8 +1418,15 @@ export const AdminView: React.FC = () => {
                 </div>
               </div>
 
+              {appointmentsSuccess && (
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-xs sm:text-sm text-emerald-300 flex items-center gap-2 font-bengali">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{appointmentsSuccess}</span>
+                </div>
+              )}
+
               {appointmentsError && (
-                <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs sm:text-sm text-rose-300 flex items-center gap-2">
+                <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs sm:text-sm text-rose-300 flex items-center gap-2 font-bengali">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{appointmentsError}</span>
                 </div>
@@ -1258,7 +1481,7 @@ export const AdminView: React.FC = () => {
 
                             <div className="flex flex-wrap items-center gap-4 text-xs text-[#E2E8F5]/80 font-mono-tech pt-1">
                               <a
-                                href={`tel:${appt.phone}`}
+                                href={safeTelHref(appt.phone)}
                                 className="inline-flex items-center gap-1.5 hover:text-[#42D8D5] transition-colors"
                               >
                                 <Phone className="w-3.5 h-3.5 text-[#42D8D5]" />
@@ -1266,7 +1489,7 @@ export const AdminView: React.FC = () => {
                               </a>
                               {appt.email && (
                                 <a
-                                  href={`mailto:${appt.email}`}
+                                  href={safeMailtoHref(appt.email)}
                                   className="inline-flex items-center gap-1.5 hover:text-[#FF873B] transition-colors"
                                 >
                                   <Mail className="w-3.5 h-3.5 text-[#FF873B]" />

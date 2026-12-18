@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { X, Lock, Shield, Phone, Mail, MessageSquare } from 'lucide-react';
 import { useOwnerProfile } from '../context/OwnerProfileContext';
+import { isSafeImageUrl } from '../lib/security';
 
 interface CvModalProps {
   isOpen: boolean;
@@ -8,18 +9,16 @@ interface CvModalProps {
   portraitImage?: string | null;
 }
 
+const PERMANENT_PORTRAIT_URL =
+  'https://res.cloudinary.com/v6celbjp/image/upload/v1797604215/krish_pp.jpg';
+
 export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage }) => {
   const { ownerInfo } = useOwnerProfile();
-  const effectivePortrait =
-    portraitImage ||
-    ownerInfo.portrait_url ||
-    (() => {
-      try {
-        return localStorage.getItem('srikrishna_portrait_photo');
-      } catch {
-        return null;
-      }
-    })();
+  const candidatePortrait =
+    portraitImage || ownerInfo.portrait_url || PERMANENT_PORTRAIT_URL;
+  const effectivePortrait = isSafeImageUrl(candidatePortrait)
+    ? candidatePortrait
+    : PERMANENT_PORTRAIT_URL;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -279,7 +278,7 @@ export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage
                       DIPLOMA. (In Medical Radiology &amp; Imaging Technology) (U.G.C)
                     </div>
                     <div className="sm:col-span-6 text-[11px] text-slate-700 sm:border-l border-slate-200 sm:pl-2">
-                      • (From OM STERLLING GLOBAL UNIVERSITY- PARAMEDICAL INSTITUTE OF KOLKATA) In progress......
+                      • (From OM STERLLING GLOBAL UNIVERSITY- PARAMEDICAL INSTITUTE OF KOLKATA)
                     </div>
                   </div>
 
