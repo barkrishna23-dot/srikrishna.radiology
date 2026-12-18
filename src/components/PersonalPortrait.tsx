@@ -33,9 +33,9 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
       <div aria-hidden="true" className="backlight-glow" />
       <div
         id="personal-portrait-card"
-        className="golden-thin-card transition-all w-full relative z-10"
+        className="golden-thin-card transition-transform duration-300 hover:-translate-y-0.5 w-full relative z-10"
       >
-      <div className="relative w-full rounded-[14px] bg-[#12182F] p-3 sm:p-4 overflow-hidden shadow-xl border border-[#20284A]">
+      <div className="hero-sheen-overlay relative w-full rounded-[14px] bg-[#12182F] p-3 sm:p-4 overflow-hidden shadow-xl border border-[#20284A]">
         {/* ID Card Lanyard Punch Slot */}
         <div className="flex justify-center -mt-1 mb-2">
           <div className="w-12 h-1.5 rounded-full bg-[#080D1D] border border-[#26325C] shadow-inner" />
@@ -89,13 +89,19 @@ export const PersonalPortrait: React.FC<PersonalPortraitProps> = ({
           >
             {currentImage && !imgLoadError ? (
               /* Real portrait photo */
-              <img
-                src={currentImage}
-                alt="Srikrishna Bar - Radiology Technologist"
-                referrerPolicy="no-referrer"
-                onError={() => setImgLoadError(true)}
-                className="w-full h-full object-cover object-top pointer-events-none"
-              />
+              <>
+                <img
+                  src={currentImage}
+                  alt="Srikrishna Bar - Radiology Technologist"
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgLoadError(true)}
+                  className="w-full h-full object-cover object-top pointer-events-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="animate-scan-sweep absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-transparent via-[#42D8D5]/25 to-transparent pointer-events-none"
+                />
+              </>
             ) : (
               /* High-fidelity Portrait Representation matching KRISHNA PICK.jpeg */
               <svg

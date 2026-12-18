@@ -87,8 +87,8 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0B1026] text-[#E2E8F5] flex flex-col selection:bg-[#42D8D5] selection:text-[#0B1026] relative font-sans">
-      {/* Ambient background glow, scan grid & crisp projector particle field */}
-      <ParticleProjectorBackground />
+      {/* Ambient background glow, scan grid & crisp projector particle field (home only) */}
+      {effectiveView === 'home' && <ParticleProjectorBackground />}
       <div className="fixed inset-0 bg-scan-grid opacity-15 pointer-events-none z-0" />
       <div className="fixed top-0 left-1/4 w-96 h-96 bg-[#283E86]/20 rounded-full blur-3xl pointer-events-none z-0" />
       <div className="fixed top-1/3 right-10 w-96 h-96 bg-[#FF873B]/10 rounded-full blur-3xl pointer-events-none z-0" />

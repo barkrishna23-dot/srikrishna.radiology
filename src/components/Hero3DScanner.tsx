@@ -399,16 +399,28 @@ export const Hero3DScanner: React.FC = () => {
 
       {/* Floating Modality Labels */}
       <div className="absolute top-4 left-4 flex flex-wrap gap-2 z-10 pointer-events-none">
-        <span className="px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#42D8D5]/40 text-[#42D8D5] font-mono-tech text-xs tracking-wider shadow-sm">
+        <span
+          className="hero-chip-float px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#42D8D5]/40 text-[#42D8D5] font-mono-tech text-xs tracking-wider shadow-sm"
+          style={{ animationDelay: '0s' }}
+        >
           MRI
         </span>
-        <span className="px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#FF873B]/40 text-[#FF873B] font-mono-tech text-xs tracking-wider shadow-sm">
+        <span
+          className="hero-chip-float px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#FF873B]/40 text-[#FF873B] font-mono-tech text-xs tracking-wider shadow-sm"
+          style={{ animationDelay: '0.7s' }}
+        >
           CT
         </span>
-        <span className="px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#42D8D5]/40 text-[#42D8D5] font-mono-tech text-xs tracking-wider shadow-sm">
+        <span
+          className="hero-chip-float px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#42D8D5]/40 text-[#42D8D5] font-mono-tech text-xs tracking-wider shadow-sm"
+          style={{ animationDelay: '1.4s' }}
+        >
           DIGITAL X-RAY
         </span>
-        <span className="px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#E44CA5]/40 text-[#E44CA5] font-mono-tech text-xs tracking-wider shadow-sm">
+        <span
+          className="hero-chip-float px-2.5 py-1 rounded-md bg-[#0B1026]/80 backdrop-blur-md border border-[#E44CA5]/40 text-[#E44CA5] font-mono-tech text-xs tracking-wider shadow-sm"
+          style={{ animationDelay: '2.1s' }}
+        >
           PACS
         </span>
       </div>

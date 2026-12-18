@@ -60,13 +60,6 @@ export const CvModal: React.FC<CvModalProps> = ({ isOpen, onClose, portraitImage
             <span className="px-2.5 py-1 rounded-md bg-[#0284C7]/20 border border-[#38BDF8]/30 text-[#38BDF8] font-bold text-xs tracking-wider uppercase font-mono-tech">
               সিভি • CV
             </span>
-            <span className="hidden sm:inline text-slate-300 text-xs">
-              Srikrishna Bar — Curriculum Vitae
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">
-              <Lock className="w-3 h-3 text-amber-400" />
-              <span>সুরক্ষিত ভিউয়ার (ডাউনলোড নিষ্ক্রিয়)</span>
-            </span>
           </div>
 
           <button
